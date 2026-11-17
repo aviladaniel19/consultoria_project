@@ -53,7 +53,7 @@
       <input class="campo" name="titulo" required value="{{ valores.titulo or '' }}" placeholder="Ej.: Municipios de Colombia">
     </label>
     <label><span>Dirección (URL) <span class="tenue">(obligatoria)</span></span>
-      <input class="campo" name="url" type="url" required value="{{ valores.url or '' }}" placeholder="https://www.datos.gov.co/resource/xxxx-xxxx.json">
+      <input class="campo" autocapitalize="none" autocorrect="off" spellcheck="false" name="url" type="url" required value="{{ valores.url or '' }}" placeholder="https://www.datos.gov.co/resource/xxxx-xxxx.json">
     </label>
     <button type="button" class="btn chico" data-preset-socrata>Es de datos.gov.co: configurar paginación</button>
     <label>Descripción
@@ -65,7 +65,7 @@
     <details class="avanzado" {% if valores.paginacion and valores.paginacion != 'none' %}open{% endif %}>
       <summary>Opciones avanzadas</summary>
       <label>Ruta de los registros en la respuesta
-        <input class="campo" name="ruta_registros" value="{{ valores.ruta_registros or '' }}" placeholder="Vacío si la respuesta ya es una lista. Ej.: data.items">
+        <input class="campo" autocapitalize="none" autocorrect="off" spellcheck="false" name="ruta_registros" value="{{ valores.ruta_registros or '' }}" placeholder="Vacío si la respuesta ya es una lista. Ej.: data.items">
       </label>
       <div class="fila-2">
         <label>Paginación
@@ -80,16 +80,16 @@
         </label>
       </div>
       <div class="fila-3">
-        <label>Parámetro de límite <input class="campo" name="param_limite" value="{{ valores.param_limite or 'limit' }}"></label>
-        <label>Parámetro de desplazamiento <input class="campo" name="param_desplazamiento" value="{{ valores.param_desplazamiento or 'offset' }}"></label>
-        <label>Parámetro de página <input class="campo" name="param_pagina" value="{{ valores.param_pagina or 'page' }}"></label>
+        <label>Parámetro de límite <input class="campo" autocapitalize="none" autocorrect="off" spellcheck="false" name="param_limite" value="{{ valores.param_limite or 'limit' }}"></label>
+        <label>Parámetro de desplazamiento <input class="campo" autocapitalize="none" autocorrect="off" spellcheck="false" name="param_desplazamiento" value="{{ valores.param_desplazamiento or 'offset' }}"></label>
+        <label>Parámetro de página <input class="campo" autocapitalize="none" autocorrect="off" spellcheck="false" name="param_pagina" value="{{ valores.param_pagina or 'page' }}"></label>
       </div>
       <label>Máximo de registros por carga
         <input class="campo" type="number" min="1" name="max_registros" value="{{ valores.max_registros or 5000 }}">
       </label>
       <div class="fila-2">
-        <label>Cabecera de autenticación <input class="campo" name="auth_header" value="{{ valores.auth_header or '' }}" placeholder="Ej.: X-App-Token"></label>
-        <label>Variable con la clave <input class="campo" name="auth_variable" value="{{ valores.auth_variable or '' }}" placeholder="Ej.: SOCRATA_APP_TOKEN"></label>
+        <label>Cabecera de autenticación <input class="campo" autocapitalize="none" autocorrect="off" spellcheck="false" name="auth_header" value="{{ valores.auth_header or '' }}" placeholder="Ej.: X-App-Token"></label>
+        <label>Variable con la clave <input class="campo" autocapitalize="none" autocorrect="off" spellcheck="false" name="auth_variable" value="{{ valores.auth_variable or '' }}" placeholder="Ej.: SOCRATA_APP_TOKEN"></label>
       </div>
       <p class="tenue nota">La clave nunca se escribe aquí: se guarda en el archivo <span class="mono">.env</span> y se lee de esa variable.</p>
     </details>

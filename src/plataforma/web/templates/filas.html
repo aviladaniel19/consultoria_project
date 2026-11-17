@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_iconos.html" import icono %}
+{% block titulo %}Agregar filas a {{ spec.title or spec.name }}{% endblock %}
+{% block contenido %}
+<nav class="miga" aria-label="Ruta">
+  <a href="/">Catálogo</a><span aria-hidden="true">›</span>
+  <a href="/datos/estandarizado/{{ spec.name }}">{{ spec.title or spec.name }}</a><span aria-hidden="true">›</span>
+  <a href="/fuentes/{{ spec.name }}/editar">Editar</a><span aria-hidden="true">›</span><span>Agregar filas</span>
+</nav>
+<header class="encabezado">
+  <h1>Agregar una fila a «{{ spec.title or spec.name }}»</h1>
+  <p class="lead">Escribe los valores de la fila. Lo que dejes vacío queda sin dato. Los campos marcados con
+    <span aria-hidden="true">*</span> son obligatorios.
+    {% if spec.primary_key %}Si la llave ya existe, esta fila actualiza la que hay.{% endif %}</p>
+</header>
+
+{% if error %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+
+<form class="formulario filtros" method="post" action="/fuentes/{{ spec.name }}/filas">
+  <div class="campos-fila">
+    {% for c in campos %}
+    <label>
+      <span>{{ c.origen }}{% if c.obligatoria %} <span aria-hidden="true">*</span><span class="solo-lector">(obligatorio)</span>{% endif %}
+        {% if c.es_llave %}<span class="chip capa">Llave</span>{% endif %}</span>
+      {% if c.tipo == "boolean" %}
+      <select name="v__{{ c.origen }}" {% if c.obligatoria %}required{% endif %}>
+        <option value="">—</option>
+        <option value="Sí" {% if valores.get(c.origen) in ("Sí", "sí", "si", "true") %}selected{% endif %}>Sí</option>
+        <option value="No" {% if valores.get(c.origen) in ("No", "no", "false") %}selected{% endif %}>No</option>
+      </select>
+      {% else %}
+      <input class="campo" name="v__{{ c.origen }}" value="{{ valores.get(c.origen, '') }}" {% if c.obligatoria %}required{% endif %}
+             {% if c.tipo == "numeric" %}inputmode="decimal"{% endif %} placeholder="{{ c.ayuda }}" autocomplete="off">
+      {% endif %}
+      {% if c.descripcion %}<small class="tenue">{{ c.descripcion }}</small>{% endif %}
+    </label>
+    {% endfor %}
+  </div>
+  <div class="botonera">
+    <button class="btn primario" type="submit">Agregar la fila {{ icono("flecha") }}</button>
+    <a class="btn" href="/fuentes/{{ spec.name }}/editar">Cancelar</a>
+  </div>
+  <p class="tenue nota">La fila se guarda, el dataset se publica de nuevo y verás el resultado. Para agregar muchas filas, es
+    más rápido subir un archivo desde <a href="/fuentes/{{ spec.name }}/editar#registros">Editar</a>.</p>
+</form>
+{% endblock %}

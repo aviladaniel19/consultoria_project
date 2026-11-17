@@ -22,9 +22,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "respx>=0.21", "ruff>=0.5", "mcp>=2.3,<3"]
+dev = ["pytest>=8", "respx>=0.21", "ruff>=0.5", "mcp>=2.3,<3", "boto3>=1.35,<2", "moto[s3]>=5,<6"]
 # servidor MCP para asistentes de IA (se instala en el equipo donde corre el asistente)
 mcp = ["mcp>=2.3,<3"]
+# guardar los archivos subidos en S3 (o en un emulador como LocalStack)
+aws = ["boto3>=1.35,<2"]
 # dbt-core acotado: sin el tope pip llegó a resolver una beta (1.13.0b1)
 transform = ["dbt-postgres>=1.8", "dbt-core>=1.8,<1.13"]
 

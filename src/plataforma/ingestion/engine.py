@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -63,6 +64,8 @@ class RunResult:
     published: str | None = None          # tabla estandarizada publicada tras la carga
     published_rows: int | None = None
     publish_error: str | None = None
+    kind: str = "carga"                   # carga | agregado | complemento
+    detail: str | None = None             # texto para la bitácora (p. ej. el archivo que se agregó)
     quality_before: float | None = None   # puntaje MinTIC (0-100) de los registros crudos
     quality_after: float | None = None    # puntaje MinTIC de la tabla publicada
     quality_level: str | None = None
@@ -90,7 +93,16 @@ def _publicar(engine: Engine, spec: SourceSpec, records: list[dict], result: Run
 def _anotar_cargue(engine: Engine, result: RunResult) -> None:
     """Deja en la bitácora del dataset la novedad de este cargue."""
     filas = miles(result.published_rows or 0)
-    partes = [f"Cargue de {miles(result.loaded)} registros; el dataset quedó con {filas} filas."]
+    if result.kind == "agregado":
+        agregados = "Se agregó 1 registro" if result.loaded == 1 else f"Se agregaron {miles(result.loaded)} registros"
+        partes = [f"{agregados}; el dataset quedó con {filas} filas."]
+    elif result.kind == "complemento":
+        nuevas = ", ".join(result.schema_changes.get("added", [])) or "ninguna"
+        partes = [f"Se agregaron columnas desde un archivo de {miles(result.loaded)} filas: {nuevas}."]
+    else:
+        partes = [f"Cargue de {miles(result.loaded)} registros; el dataset quedó con {filas} filas."]
+    if result.detail:
+        partes.append(result.detail)
     if result.failed_checks:
         partes.append("Reglas del contrato incumplidas: " + ", ".join(result.failed_checks) + ".")
     if result.quality_before is not None and result.quality_after is not None:
@@ -187,19 +199,31 @@ def extract(spec: SourceSpec, cursor: str | None, client: httpx.Client | None = 
 
 # ---------------------------------------------------------------------- motor
 def run_source(engine: Engine, spec: SourceSpec, client: httpx.Client | None = None,
-               full_refresh: bool = False, publish: bool = True) -> RunResult:
+               full_refresh: bool = False, publish: bool = True, *,
+               records: list[dict] | Callable[[], list[dict]] | None = None, kind: str = "carga",
+               detalle: str | None = None) -> RunResult:
+    """Ejecuta una carga. Sin `records`, extrae de la fuente. Con `records` (o una función que los
+    lea) carga esos registros tal cual: así se agregan filas o columnas a un dataset ya cargado.
+    `kind`: 'carga' (la fuente), 'agregado' (más registros) o 'complemento' (columnas nuevas por llave)."""
     run_id = uuid.uuid4()
+    propios = records is not None
     with engine.begin() as conn:
         catalog.register_source(conn, spec)
-        stored = None if full_refresh else catalog.get_cursor(conn, spec.name)
-        cursor = stored if stored is not None else (spec.incremental.initial_value if spec.incremental else None)
-        catalog.start_run(conn, run_id, spec.name, cursor)
+        stored = None if (full_refresh or propios) else catalog.get_cursor(conn, spec.name)
+        cursor = stored if stored is not None else (spec.incremental.initial_value if spec.incremental and not propios
+                                                    else None)
+        catalog.start_run(conn, run_id, spec.name, cursor, kind)
 
-    result = RunResult(source=spec.name, run_id=run_id, status="running", cursor_before=cursor)
+    result = RunResult(source=spec.name, run_id=run_id, status="running", cursor_before=cursor, kind=kind,
+                       detail=detalle)
     calidad_antes: ReporteCalidad | None = None
     try:
         ensure_origen_table(engine, spec.origen_table)
-        records, result.extracted = extract(spec, cursor, client)
+        if propios:
+            records = records() if callable(records) else records
+            result.extracted = len(records)
+        else:
+            records, result.extracted = extract(spec, cursor, client)
         with engine.begin() as conn:
             if not records:
                 result.status = "success"
@@ -209,8 +233,10 @@ def run_source(engine: Engine, spec: SourceSpec, client: httpx.Client | None = N
 
             df = pd.DataFrame.from_records(records)
 
-            missing = missing_columns(df, spec.contract)
-            if missing:
+            if kind == "complemento":
+                if sin_llave := [k for k in spec.primary_key if k not in df.columns]:
+                    raise IngestionError(f"el archivo no trae la llave: {', '.join(sin_llave)}")
+            elif missing := missing_columns(df, spec.contract):
                 raise IngestionError(f"faltan columnas obligatorias: {', '.join(missing)}")
 
             batch_schema = infer_schema(df)
@@ -226,11 +252,13 @@ def run_source(engine: Engine, spec: SourceSpec, client: httpx.Client | None = N
                 result.schema_changes = {"added": added, "retyped": retyped}
             result.schema_version = version
 
-            checks = run_checks(df, spec.contract)
+            # el contrato describe filas completas: un complemento solo trae columnas nuevas
+            checks = [] if kind == "complemento" else run_checks(df, spec.contract)
             catalog.save_quality(conn, run_id, spec.name, (c.as_row() for c in checks))
             catalog.save_profiles(conn, run_id, spec.name, (p.as_row() for p in profile(df, batch_schema)))
 
-            calidad_antes = calidad_mintic.evaluar_antes(conn, run_id, spec, df)   # diagnóstico base
+            if kind == "carga":       # el diagnóstico base describe la fuente completa, no un lote parcial
+                calidad_antes = calidad_mintic.evaluar_antes(conn, run_id, spec, df)
             if calidad_antes:
                 result.quality_before = calidad_antes.score_global
                 result.quality_level = calidad_antes.nivel_cumplimiento
@@ -247,7 +275,7 @@ def run_source(engine: Engine, spec: SourceSpec, client: httpx.Client | None = N
                                                   get_settings().origen_batch_size)
 
             result.cursor_after = cursor
-            if spec.incremental:
+            if spec.incremental and not propios:
                 truncated = spec.max_records is not None and result.extracted >= spec.max_records
                 new_max = next_cursor([r.get(spec.incremental.cursor_field) for r in records], truncated)
                 if new_max is not None and is_after(new_max, cursor):

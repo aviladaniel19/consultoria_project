@@ -5,18 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{% block titulo %}{% endblock %} · plataforma-datos</title>
 <meta name="description" content="Datos públicos depurados y con control de calidad para la Facultad de Estadística de la Universidad Santo Tomás.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23E36415'/%3E%3Cpath d='M9 22V10h7a4 4 0 0 1 0 8H9' fill='none' stroke='%231C1714' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2310B981'/%3E%3Cpath d='M9 22V10h7a4 4 0 0 1 0 8H9' fill='none' stroke='%23054232' stroke-width='3'/%3E%3C/svg%3E">
+<meta name="color-scheme" content="light dark">
 <script>
-  // Tema antes de pintar, para evitar un destello: ?tema=oscuro|claro > elección guardada > sistema
+  // Aplica el tema elegido antes de pintar, sin parpadeo. Sin elección guardada manda el del sistema
+  // ("light dark"). ?tema=oscuro|claro|sistema lo fija desde la dirección (enlaces y capturas).
   (function () {
-    var t = null;
+    var v = null;
     try {
-      var p = new URLSearchParams(location.search).get("tema");
-      if (p === "oscuro" || p === "claro") { t = p === "oscuro" ? "dark" : "light"; localStorage.setItem("tema", t); }
-      else { t = localStorage.getItem("tema"); }
-    } catch (e) {}
-    if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    document.documentElement.setAttribute("data-theme", t);
+      var p = new URLSearchParams(location.search).get("tema"), q = { oscuro: "dark", claro: "light" }[p];
+      if (q) localStorage.setItem("tema", q); else if (p === "sistema") localStorage.removeItem("tema");
+      v = localStorage.getItem("tema");
+    } catch (e) { /* almacenamiento bloqueado: se usa el tema del sistema */ }
+    document.querySelector('meta[name="color-scheme"]').content = v === "dark" || v === "light" ? v : "light dark";
   })();
 </script>
 <link rel="stylesheet" href="/static/css/app.css">
@@ -25,13 +26,25 @@
 </head>
 <body>
 <a class="solo-lector" href="#contenido">Saltar al contenido</a>
+{# Franja de estado: marca, estado del servicio, buscador y accesos. #}
 <header class="banda">
   <div class="banda-in">
     <a class="marca" href="/" aria-label="plataforma-datos, inicio">
+      <span class="logo" aria-hidden="true">pd</span>
       <b>plataforma<span>·</span>datos</b>
-      <small>Facultad de Estadística · USTA</small>
+      <small>Estadística · USTA</small>
     </a>
-    <nav class="secciones" aria-label="Secciones">
+    {% if lateral %}
+    <div class="telemetria" aria-label="Estado del servicio">
+      <span class="pulso" aria-hidden="true"></span>
+      <span>DB:</span> <b>PostgreSQL (activo)</b>
+      <span class="sep" aria-hidden="true">|</span>
+      <span>Datasets:</span> <b class="num">{{ lateral.datasets | num }}</b>
+      <span class="sep" aria-hidden="true">|</span>
+      <span>Filas:</span> <b class="num">{{ lateral.filas | compacto }}</b>
+    </div>
+    {% endif %}
+    <nav class="secciones" aria-label="Secciones, en la franja">
       <a href="/" {% if seccion == "catalogo" %}aria-current="page"{% endif %}>{{ icono("catalogo") }}Catálogo</a>
       <a href="/explorar" {% if seccion == "explorar" %}aria-current="page"{% endif %}>{{ icono("explorar") }}Explorar</a>
       <a href="/salud" {% if seccion == "salud" %}aria-current="page"{% endif %}>{{ icono("salud") }}Salud</a>
@@ -40,12 +53,13 @@
     <div class="buscador" role="search">
       {{ icono("buscar") }}
       <label for="buscador" class="solo-lector">Buscar datasets, columnas o fuentes</label>
-      <input id="buscador" type="search" name="q" placeholder="Buscar datos, columnas, fuentes…" autocomplete="off"
+      <input id="buscador" type="search" name="q" placeholder="Buscar datos, columnas, fuentes…" autocomplete="off" spellcheck="false"
              hx-get="/buscar" hx-trigger="input changed delay:250ms, search" hx-target="#resultados">
       <kbd>Ctrl K</kbd>
       <div id="resultados" class="resultados" aria-live="polite"></div>
     </div>
     <div class="acciones-banda">
+      <a class="btn-banda" href="/docs" title="Documentación interactiva de la API">{{ icono("libro") }}<span>API /docs</span></a>
       <button class="icono-btn" type="button" data-cambiar-tema aria-label="Cambiar entre tema claro y oscuro" title="Tema claro u oscuro">
         {{ icono("luna", "tema-claro") }}{{ icono("sol", "tema-oscuro") }}
       </button>
@@ -56,16 +70,61 @@
   </div>
 </header>
 
-<main id="contenido">
-{% block contenido %}{% endblock %}
-</main>
+<div class="marco">
+  {# Panel lateral (desde 1024 px): navegación, contexto de la página, datasets recientes y estado. #}
+  <aside class="lateral" aria-label="Navegación y estado">
+    <div class="lateral-in">
+      <div>
+        <span class="rotulo">Plataforma</span>
+        <nav class="nav-lateral" aria-label="Secciones">
+          <a href="/" {% if seccion == "catalogo" %}aria-current="page"{% endif %}>
+            <span>{{ icono("catalogo") }}Catálogo</span>{% if lateral %}<span class="insignia num">{{ lateral.datasets }}</span>{% endif %}</a>
+          <a href="/explorar" {% if seccion == "explorar" %}aria-current="page"{% endif %}><span>{{ icono("explorar") }}Explorar y filtrar</span></a>
+          <a href="/salud" {% if seccion == "salud" %}aria-current="page"{% endif %}><span>{{ icono("salud") }}Salud de las fuentes</span></a>
+          {% if admin %}<a href="/cargar" {% if seccion == "cargar" %}aria-current="page"{% endif %}><span>{{ icono("subir") }}Cargar datos</span></a>{% endif %}
+        </nav>
+      </div>
+      {% block lateral %}{% endblock %}
+      {% if lateral and lateral.recientes %}
+      <div>
+        <span class="rotulo">Datasets recientes <span>{{ lateral.datasets }} en total</span></span>
+        <div class="recientes">
+          {% for d in lateral.recientes %}
+          <a class="reciente" href="/datos/{{ d.capa }}/{{ d.nombre }}">
+            <span><b>{{ d.nombre }}</b>
+              {%- if d.fuente %}{% set e = ESTADOS.get(d.fuente.ultimo_estado) or ESTADOS.get(none) %}
+              <span class="chip {{ e[0] }}" title="{{ e[2] }}"><span aria-hidden="true">{{ e[1] }}</span><span class="solo-lector">{{ e[2] }}</span></span>
+              {%- endif %}</span>
+            <small>{{ d.filas | num }} filas{% if d.construida_en %} · {{ d.construida_en | hace }}{% endif %}</small>
+          </a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    {% if lateral %}
+    <div class="estado-servicio">
+      <div><span>GET /health</span><span class="chip ok">200 OK</span></div>
+      <div><span>Datasets:</span> <b class="num">{{ lateral.datasets | num }}</b></div>
+      <div><span>Filas publicadas:</span> <b class="num">{{ lateral.filas | num }}</b></div>
+      <div><span>Publicado:</span> <b>{{ (lateral.ultima | hace) if lateral.ultima else "—" }}</b></div>
+    </div>
+    {% endif %}
+  </aside>
 
-<footer class="pie">
-  <span>plataforma-datos · Facultad de Estadística, Universidad Santo Tomás</span>
-  <span><a href="/docs">Documentación de la API</a> · Software libre</span>
-</footer>
+  <div class="columna">
+    <main id="contenido">
+    {% block contenido %}{% endblock %}
+    </main>
 
-<nav class="inferior" aria-label="Secciones">
+    <footer class="pie">
+      <span>plataforma-datos · Facultad de Estadística, Universidad Santo Tomás</span>
+      <span><a href="/docs">Documentación de la API</a> · Software libre</span>
+    </footer>
+  </div>
+</div>
+
+<nav class="inferior" aria-label="Secciones, barra inferior">
   <a href="/" {% if seccion == "catalogo" %}aria-current="page"{% endif %}>{{ icono("catalogo") }}Catálogo</a>
   <a href="/explorar" {% if seccion == "explorar" %}aria-current="page"{% endif %}>{{ icono("explorar") }}Explorar</a>
   <a href="/salud" {% if seccion == "salud" %}aria-current="page"{% endif %}>{{ icono("salud") }}Salud</a>

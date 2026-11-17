@@ -1,22 +1,27 @@
-{% from "_macros.html" import estado, capa_chip %}
+{% from "_macros.html" import estado, capa_chip %}{% from "_iconos.html" import icono %}
 <p class="conteo">{{ items | length }} {{ "conjunto de datos" if items | length == 1 else "conjuntos de datos" }}{% if q %} para «{{ q }}»{% endif %}{% if etiqueta %} en el tema «{{ etiqueta | replace("-", " ") }}»{% endif %}</p>
 {% if items %}
 <div class="tarjetas">
   {% for d in items %}
   <a class="tarjeta" href="/datos/{{ d.capa }}/{{ d.nombre }}">
     <div class="tarjeta-top">
-      {{ capa_chip(d.capa) }}
-      {% if d.fuente %}{{ estado(d.fuente.ultimo_estado) }}{% endif %}
+      <span class="ruta" title="{{ d.capa }}.{{ d.nombre }}">{{ d.nombre }}</span>
+      {% if d.fuente %}{{ estado(d.fuente.ultimo_estado) }}{% else %}{{ capa_chip(d.capa) }}{% endif %}
     </div>
     <h3>{{ d.titulo }}</h3>
     {% if d.descripcion %}<p class="desc">{{ d.descripcion }}</p>{% endif %}
-    <div class="pie-tarjeta">
-      <span class="num"><b>{{ d.filas | num }}</b> {{ "fila" if d.filas == 1 else "filas" }} · {{ d.n_columnas }} columnas</span>
-      {% if d.construida_en %}<span>Actualizado {{ d.construida_en | hace }}</span>{% endif %}
-    </div>
     {% if d.etiquetas %}
-    <div class="pie-tarjeta">{% for e in d.etiquetas %}<span>#{{ e }}</span>{% endfor %}</div>
+    <div class="temas-tarjeta">{% for e in d.etiquetas %}<span>#{{ e }}</span>{% endfor %}</div>
     {% endif %}
+    <div class="par">
+      <div><span>Capa</span><b class="c-info">{{ d.capa }}</b></div>
+      <div><span>Filas</span><b class="num">{{ d.filas | num }} {{ "fila" if d.filas == 1 else "filas" }}</b></div>
+      <div><span>Columnas</span><b class="num">{{ d.n_columnas }} columnas</b></div>
+    </div>
+    <div class="pie-tarjeta">
+      <span>{% if d.construida_en %}Actualizado {{ d.construida_en | hace }}{% else %}{{ d.capa }}{% endif %}</span>
+      <span class="abrir">Abrir{{ icono("flecha") }}</span>
+    </div>
   </a>
   {% endfor %}
 </div>

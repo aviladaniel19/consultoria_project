@@ -80,6 +80,27 @@ def evaluar_despues(engine: Engine, run_id: UUID, spec: SourceSpec, nombres: dic
         return None
 
 
+def reevaluar(engine: Engine, spec: SourceSpec, nombres: dict[str, str]) -> None:
+    """Vuelve a evaluar la tabla publicada después de cambiar sus columnas, sin recargar datos.
+    Se compara con el diagnóstico base de la última carga de la fuente, así el comparativo muestra
+    también lo que resolvió quitar o corregir columnas (p. ej. quitar una con datos personales)."""
+    try:
+        with engine.connect() as conn:
+            fila = conn.execute(text("""
+                SELECT run_id, reporte FROM meta.calidad_mintic
+                WHERE source_name = :s AND etapa = 'antes' ORDER BY creada_en DESC LIMIT 1
+            """), {"s": spec.name}).first()
+            run_id = fila.run_id if fila else conn.execute(text(
+                "SELECT run_id FROM meta.runs WHERE source_name = :s ORDER BY started_at DESC LIMIT 1"),
+                {"s": spec.name}).scalar()
+        if run_id is None:
+            return
+        antes = ReporteCalidad.model_validate(fila.reporte) if fila else None
+        evaluar_despues(engine, run_id, spec, nombres, antes)
+    except Exception:
+        log.exception("falló la nueva evaluación de calidad de %s", spec.name)
+
+
 def ultimo(conn: Connection, fuente: str) -> dict[str, Any] | None:
     """Reportes de la última carga evaluada: {'antes', 'despues', 'comparativo', 'creada_en'}."""
     filas = conn.execute(text("""

@@ -58,6 +58,11 @@ incremental:
 # --- Llave natural (opcional, recomendada) ------------------------------------
 primary_key: [id]                # dbt la usa para deduplicar en la capa estandarizada
 
+# --- Edición del dataset (opcional; la web lo escribe por ti) ------------------
+# exclude_columns: [cedula]             # columnas que NO se publican; el dato original queda en origen
+# column_names:                         # nombre con que se publica una columna
+#   "Fecha de Nacimiento": fecha_nacimiento
+
 # --- Vista previa y metadatos de datos abiertos (opcionales) -------------------
 # preview_columns: [id, fecha, valor]   # columnas de la vista previa; vacío = llave y obligatorias
 # metadata:                             # los evalúa el motor de calidad MinTIC (ERR002, ERR008_3)

@@ -57,5 +57,31 @@ services:
       db: {condition: service_healthy}
     profiles: [tools]
 
+  # Emulador de AWS para probar sin una cuenta de AWS. No arranca con el resto: es del perfil «aws».
+  #   docker compose --profile aws up -d localstack
+  # Pide un token de LocalStack (https://app.localstack.cloud). Va en .env.localstack, que git ignora
+  # y que solo lee este servicio: la API y la CLI no lo reciben.
+  #   LOCALSTACK_AUTH_TOKEN=ls-...
+  # No monta el socket de Docker: S3, Secrets Manager y SSM no lo necesitan, y montarlo le daría al
+  # contenedor control sobre Docker de todo el equipo. Hazlo solo si usas Lambda u otros servicios
+  # que arrancan contenedores propios.
+  localstack:
+    image: localstack/localstack
+    ports: ["127.0.0.1:4566:4566"]
+    env_file:
+      - path: .env.localstack
+        required: false
+    volumes:
+      - localstack:/var/lib/localstack
+      # crea el bucket de los archivos subidos cuando el emulador termina de arrancar
+      - ./docker/localstack-init.sh:/etc/localstack/init/ready.d/10-bucket.sh:ro
+    healthcheck:
+      # la imagen no trae curl; sí trae Python
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://localhost:4566/_localstack/health', timeout=4)"]
+      interval: 5s
+      retries: 20
+    profiles: [aws]
+
 volumes:
   pgdata:
+  localstack:

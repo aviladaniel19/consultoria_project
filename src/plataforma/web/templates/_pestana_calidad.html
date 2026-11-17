@@ -18,13 +18,14 @@
       {% endfor %}
     </div>
     <div class="tira-pie"><span>{{ cargas[0].started_at | fecha(false) }}</span><span>{{ cargas[-1].started_at | fecha(false) }}</span></div>
-    <div class="tabla-scroll">
+    <div class="tabla-scroll" role="region" tabindex="0" aria-label="Últimas cargas de la fuente">
       <table>
-        <thead><tr><th scope="col">Inicio</th><th scope="col">Estado</th><th scope="col">Extraídos</th><th scope="col">Cargados</th></tr></thead>
+        <thead><tr><th scope="col">Inicio</th><th scope="col">Qué trajo</th><th scope="col">Estado</th><th scope="col">Extraídos</th><th scope="col">Cargados</th></tr></thead>
         <tbody>
           {% for c in cargas | reverse %}{% if loop.index <= 8 %}
           <tr>
             <td>{{ c.started_at | fecha }}</td>
+            <td class="tenue">{{ TIPOS_CARGA.get(c.kind, c.kind) }}</td>
             <td>{{ estado(c.status) }}{% if c.error %}<div class="tenue" style="white-space: normal; max-width: 280px; font-size: 0.8rem">{{ c.error[:160] }}</div>{% endif %}</td>
             <td class="n">{{ c.records_extracted | num }}</td>
             <td class="n">{{ c.records_loaded | num }}</td>
@@ -41,7 +42,7 @@
   <section class="encabezado">
     <h3>Reglas de calidad en la última carga</h3>
     {% if reglas %}
-    <div class="tabla-scroll">
+    <div class="tabla-scroll" role="region" tabindex="0" aria-label="Reglas de calidad de la última carga">
       <table>
         <thead><tr><th scope="col">Columna</th><th scope="col">Regla</th><th scope="col">No cumplen</th><th scope="col">Tolerancia</th><th scope="col">Resultado</th></tr></thead>
         <tbody>

@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 
+from .. import almacen
 from ..registry.models import FileConnection, SourceSpec
 
 READERS = {
@@ -27,7 +28,8 @@ class FileExtractor:
         self.conn: FileConnection = spec.connection
 
     def pages(self) -> Iterator[list[dict[str, Any]]]:
-        df = READERS[self.conn.format](self.conn.path, **self.conn.options)
+        with almacen.copia_local(self.conn.path) as ruta:     # s3://... se baja a un temporal; lo demás, igual
+            df = READERS[self.conn.format](ruta, **self.conn.options)
         if self.spec.max_records:
             df = df.head(self.spec.max_records)
         # to_json -> json.loads convierte NaN en null y fechas en ISO 8601: JSON listo para JSONB

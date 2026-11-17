@@ -50,6 +50,22 @@ CREATE TABLE IF NOT EXISTS meta.runs (
     error              text
 );
 CREATE INDEX IF NOT EXISTS runs_source_idx ON meta.runs (source_name, started_at DESC);
+-- Qué trajo la ejecución: 'carga' = la fuente (API o archivo base); 'agregado' = registros nuevos que
+-- se suman (archivo adicional o filas escritas a mano); 'complemento' = columnas nuevas para filas
+-- que ya existen, unidas por la llave.
+ALTER TABLE meta.runs ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'carga'
+    CHECK (kind IN ('carga', 'agregado', 'complemento'));
+
+-- Une varios objetos jsonb en uno: el último valor de cada clave gana. Sirve para que las columnas
+-- que llegan de un complemento se sumen al registro sin perder las que ya tenía.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                   WHERE n.nspname = 'meta' AND p.proname = 'jsonb_merge') THEN
+        CREATE AGGREGATE meta.jsonb_merge(jsonb) (SFUNC = jsonb_concat, STYPE = jsonb, INITCOND = '{}');
+    END IF;
+END
+$$;
 
 -- Último cursor incremental confirmado por fuente
 CREATE TABLE IF NOT EXISTS meta.state (
@@ -119,6 +135,9 @@ ALTER TABLE meta.construcciones ADD COLUMN IF NOT EXISTS construida_por text NOT
 ALTER TABLE meta.construcciones ADD COLUMN IF NOT EXISTS filas bigint;
 -- Nombre de cada columna en la fuente -> nombre con que se publicó (solo publicación automática).
 ALTER TABLE meta.construcciones ADD COLUMN IF NOT EXISTS columnas jsonb;
+-- Orden de TODAS las columnas de la fuente, también las quitadas del dataset: jsonb no conserva el orden
+-- de las claves, y sin esto una columna que se vuelve a incluir reaparecería al final.
+ALTER TABLE meta.construcciones ADD COLUMN IF NOT EXISTS orden text[];
 
 -- Evaluación de calidad según MinTIC: una fila por carga y etapa (antes y después de la limpieza).
 CREATE TABLE IF NOT EXISTS meta.calidad_mintic (

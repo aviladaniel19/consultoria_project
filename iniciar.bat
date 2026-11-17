@@ -1,13 +1,26 @@
 @echo off
 rem Inicia plataforma-datos: Docker Desktop, PostgreSQL y la API.
 rem Uso: doble clic, o "iniciar.bat" desde una terminal en cualquier carpeta.
+rem   iniciar.bat        los archivos que se suben se guardan en el disco (data\landing)
+rem   iniciar.bat aws    los archivos se guardan en S3 simulado con LocalStack (necesita .env.localstack)
 rem Las pausas usan ping y no timeout: timeout falla si la entrada esta redirigida (tareas programadas).
 setlocal
 cd /d "%~dp0"
 title plataforma-datos
 
+set "MODO=local"
+if /i "%~1"=="aws" set "MODO=aws"
+if not "%~1"=="" if /i not "%~1"=="aws" (
+    echo.
+    echo  Opcion desconocida: %~1
+    echo  Uso:  iniciar.bat      ^(archivos en el disco^)
+    echo        iniciar.bat aws  ^(archivos en el emulador de AWS^)
+    goto fallo
+)
+
 echo.
 echo  === plataforma-datos ===
+if "%MODO%"=="aws" echo  Modo: emulador de AWS ^(LocalStack^)
 echo.
 
 rem --- 1. Configuracion --------------------------------------------------------
@@ -21,6 +34,12 @@ if errorlevel 1 (
     echo         Usalo solo en tu equipo. Ver README, seccion API.
     echo.
 )
+
+if not "%MODO%"=="aws" goto config_lista
+if not exist ".env.localstack" goto sin_token
+findstr /r /c:"^LOCALSTACK_AUTH_TOKEN=..*" ".env.localstack" >nul
+if errorlevel 1 goto sin_token
+:config_lista
 
 rem --- 2. Docker Desktop -------------------------------------------------------
 docker info >nul 2>&1
@@ -46,13 +65,27 @@ goto fallo
 echo  Docker listo.
 
 rem --- 3. Base de datos y API --------------------------------------------------
-echo  Levantando PostgreSQL y la API (si el codigo cambio, primero actualiza la imagen)...
 rem --build reconstruye la imagen solo si el codigo cambio (con cache tarda segundos)
+if "%MODO%"=="aws" goto levantar_aws
+echo  Levantando PostgreSQL y la API (si el codigo cambio, primero actualiza la imagen)...
+rem en este modo no se usa el emulador: si quedo encendido de una vez anterior, se apaga
+docker compose --profile aws stop localstack >nul 2>&1
 docker compose up -d --build db api
-if errorlevel 1 (
-    echo  ERROR: docker compose no pudo levantar los servicios. Revisa el mensaje de arriba.
-    goto fallo
+if errorlevel 1 goto fallo_compose
+findstr /s /m /c:"path: s3://" sources\*.yml >nul 2>&1
+if not errorlevel 1 (
+    echo.
+    echo  AVISO: hay fuentes cuyo archivo esta en S3 simulado. Sin el emulador no se pueden
+    echo         actualizar. Inicia con "iniciar.bat aws" para usarlas.
 )
+goto esperar_la_api
+
+:levantar_aws
+echo  Levantando PostgreSQL, la API y el emulador de AWS ^(tarda un poco mas^)...
+docker compose -f docker-compose.yml -f docker-compose.aws.yml --profile aws up -d --build db api localstack
+if errorlevel 1 goto fallo_compose
+
+:esperar_la_api
 
 rem --- 4. Esperar a que la API responda ---------------------------------------
 echo  Esperando a la API...
@@ -75,17 +108,41 @@ echo  Servicio en marcha:
 echo    Plataforma web ..... http://localhost:8000
 echo    API y documentacion  http://localhost:8000/docs
 echo    PostgreSQL ......... localhost:5432  (base: plataforma)
+if "%MODO%"=="aws" (
+    echo    Emulador de AWS .... http://localhost:4566/_localstack/health
+    echo.
+    echo  MODO AWS: los archivos que subas desde la web se guardan en el bucket plataforma-landing
+    echo  del emulador. Para volver al disco local: iniciar.bat
+) else (
+    echo.
+    echo  MODO LOCAL: los archivos que subas se guardan en la carpeta data\landing.
+    echo  Para probar con el emulador de AWS: iniciar.bat aws
+)
 echo.
 echo  Para empezar, abre http://localhost:8000/cargar y sube un archivo o conecta una API.
-echo  Hay datos de prueba en la carpeta ejemplosecho.
+echo  Hay datos de prueba en la carpeta ejemplos\
 echo  Comandos utiles:
 echo    Cargar por terminal  docker compose run --rm cli ingest --all
 echo    Ver registros ...... docker compose logs -f api
-echo    Detener ............ docker compose down
+if "%MODO%"=="aws" (
+    echo    Detener ............ docker compose --profile aws down
+) else (
+    echo    Detener ............ docker compose down
+)
 echo.
 pause
 endlocal
 exit /b 0
+
+:sin_token
+echo.
+echo  ERROR: el modo aws necesita tu token de LocalStack en el archivo .env.localstack:
+echo           LOCALSTACK_AUTH_TOKEN=ls-xxxx-xxxx
+echo         Ver README, seccion "Archivos en S3 y pruebas con un emulador de AWS".
+goto fallo
+
+:fallo_compose
+echo  ERROR: docker compose no pudo levantar los servicios. Revisa el mensaje de arriba.
 
 :fallo
 echo.

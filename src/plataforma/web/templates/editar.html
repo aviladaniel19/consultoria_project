@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% from "_iconos.html" import icono %}
+{% block titulo %}Editar {{ f.titulo }}{% endblock %}
+{% block contenido %}
+{% set publicadas = columnas | selectattr("incluida") | list %}
+<nav class="miga" aria-label="Ruta">
+  <a href="/">Catálogo</a><span aria-hidden="true">›</span>
+  <a href="/datos/{{ f.capa }}/{{ f.nombre }}">{{ f.titulo }}</a><span aria-hidden="true">›</span><span>Editar</span>
+</nav>
+<header class="encabezado">
+  <h1>Editar «{{ f.titulo }}»</h1>
+  <p class="lead">Cambia qué columnas se publican, agrega registros o agrega columnas desde otro archivo.
+    El dato original se conserva siempre: nada de lo que hagas aquí lo borra, y lo que quites se puede volver a incluir.</p>
+  <div class="datos-clave">
+    <span class="num"><b>{{ f.filas | num }}</b> {{ "fila" if f.filas == 1 else "filas" }}</span>
+    <span><b>{{ publicadas | length }}</b> de {{ columnas | length }} columnas publicadas</span>
+    <span class="mono">estandarizado.{{ f.nombre }}</span>
+  </div>
+</header>
+
+{% if mensaje %}<div class="aviso-info" role="status">{{ mensaje }}</div>{% endif %}
+
+{# ---------------------------------------------------------------- columnas #}
+<section class="seccion-edicion" id="columnas">
+  <h2>Columnas</h2>
+  {% if error and donde == "columnas" %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+  {% if dbt %}
+  <p class="aviso-info">Las columnas de este dataset las define un modelo de dbt (<span class="mono">transform/models</span>): edítalas allí.</p>
+  {% else %}
+  <form method="post" action="/fuentes/{{ spec.name }}/columnas" class="formulario">
+    <p class="tenue nota">Desmarca una columna para quitarla del dataset: deja de publicarse, pero el dato original sigue
+      guardado y puedes incluirla de nuevo cuando quieras. Cambia el <b>nombre publicado</b> o la <b>descripción</b> si lo necesitas.
+      Quien ya use el dataset en R, Python o SQL deberá actualizar los nombres que cambies.</p>
+    {% if personales %}
+    <p class="aviso-info">La evaluación de calidad de MinTIC detectó datos personales en
+      {% for p in personales %}<span class="mono">{{ p }}</span>{{ ", " if not loop.last }}{% endfor %}.
+      Si no los necesitas, desmárcalas para quitarlas del dataset.</p>
+    {% endif %}
+    <div class="botonera">
+      <button class="btn primario" type="submit">Guardar y publicar de nuevo {{ icono("flecha") }}</button>
+    </div>
+    <div class="tabla-scroll" role="region" tabindex="0" aria-label="Columnas del dataset">
+      <table class="tabla-edicion">
+        <thead><tr>
+          <th scope="col">Incluir</th><th scope="col">Columna en la fuente</th><th scope="col">Tipo</th>
+          <th scope="col">Nombre publicado</th><th scope="col">Descripción</th>
+        </tr></thead>
+        <tbody>
+          {% for c in columnas %}
+          <tr class="{{ '' if c.incluida else 'quitada' }}">
+            <td>
+              <input type="hidden" name="col" value="{{ c.origen }}">
+              {% if c.es_llave %}
+              <input type="checkbox" checked disabled aria-label="{{ c.origen }} es la llave y no se puede quitar">
+              <input type="hidden" name="incluir" value="{{ c.origen }}">
+              {% else %}
+              <input type="checkbox" name="incluir" value="{{ c.origen }}" {% if c.incluida %}checked{% endif %} aria-label="Incluir {{ c.origen }} en el dataset">
+              {% endif %}
+            </td>
+            <td>
+              <span class="mono">{{ c.origen }}</span>
+              <span class="etiquetas-col">
+                {% if c.es_llave %}<span class="chip capa" title="Identifica cada fila: no se puede quitar">Llave</span>{% endif %}
+                {% if c.es_obligatoria and not c.es_llave %}<span class="chip">Obligatoria</span>{% endif %}
+                {% if c.personal %}<span class="chip error" title="La evaluación de MinTIC detectó datos personales (ERR018)">Datos personales</span>{% endif %}
+              </span>
+            </td>
+            <td><span class="chip">{{ c.tipo }}</span></td>
+            <td><input class="campo" name="publicada" value="{{ c.publicada }}" maxlength="63" aria-label="Nombre publicado de {{ c.origen }}"></td>
+            <td><input class="campo" name="desc" value="{{ c.descripcion }}" maxlength="300" placeholder="Qué significa esta columna" aria-label="Descripción de {{ c.origen }}"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="botonera">
+      <button class="btn primario" type="submit">Guardar y publicar de nuevo {{ icono("flecha") }}</button>
+      <a class="btn" href="/datos/{{ f.capa }}/{{ f.nombre }}">Cancelar</a>
+    </div>
+  </form>
+  {% endif %}
+</section>
+
+{# ---------------------------------------------------------------- registros #}
+<section class="seccion-edicion" id="registros">
+  <h2>Agregar registros</h2>
+  {% if error and donde in ("registros", "mas") %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+  <div class="dos-columnas">
+    <form class="opcion-carga formulario" method="post" action="/fuentes/{{ spec.name }}/registros/archivo" enctype="multipart/form-data">
+      <div class="encabezado">
+        <h3>{{ icono("subir") }} Subir otro archivo</h3>
+        <p class="tenue">CSV, Excel, JSON o Parquet, hasta {{ max_mb }} MB, con los mismos encabezados que el dataset.
+          {% if spec.primary_key %}Las filas con una llave que ya existe (<span class="mono">{{ spec.primary_key | join(", ") }}</span>) actualizan
+            esa fila; las demás se agregan.{% else %}Todas las filas se agregan a las que ya hay. Si subes dos veces el mismo
+            archivo, quedarán repetidas.{% endif %}</p>
+      </div>
+      <label class="zona-archivo">
+        <input type="file" name="archivo" required accept=".csv,.txt,.tsv,.xlsx,.json,.parquet" data-nombre-archivo>
+        <span data-texto-archivo>Elige un archivo o arrástralo aquí</span>
+      </label>
+      <button class="btn primario" type="submit">Agregar registros</button>
+    </form>
+
+    <div class="opcion-carga formulario">
+      <div class="encabezado">
+        <h3>{{ icono("editar") }} Escribir filas a mano</h3>
+        <p class="tenue">Un formulario con las columnas del dataset, para agregar pocos registros de uno en uno.
+          Cada columna acepta el tipo de dato que le corresponde.</p>
+      </div>
+      <a class="btn primario" href="/fuentes/{{ spec.name }}/filas">Abrir el formulario</a>
+    </div>
+  </div>
+
+  {% if spec.type == "rest" %}
+  <form class="opcion-carga formulario" method="post" action="/fuentes/{{ spec.name }}/registros/mas">
+    <div class="encabezado">
+      <h3>{{ icono("actualizar") }} Traer más registros de la API</h3>
+      <p class="tenue">
+        {% if spec.max_records %}Cada carga trae hasta <b class="num">{{ spec.max_records | num }}</b> registros.
+          Sube el máximo para traer más y vuelve a cargar.{% else %}Esta fuente no tiene un máximo por carga: ya trae todo lo que la API entrega.{% endif %}</p>
+    </div>
+    {% if spec.max_records %}
+    <label>Nuevo máximo de registros por carga
+      <input class="campo" type="number" name="tope" min="{{ spec.max_records + 1 }}" max="5000000" value="{{ spec.max_records * 2 }}" required>
+    </label>
+    <button class="btn primario" type="submit">Subir el máximo y cargar</button>
+    {% endif %}
+  </form>
+  {% endif %}
+</section>
+
+{# -------------------------------------------------- columnas desde otro archivo #}
+<section class="seccion-edicion" id="complemento">
+  <h2>Agregar columnas desde otro archivo</h2>
+  {% if error and donde == "complemento" %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+  {% if dbt %}
+  <p class="aviso-info">Las columnas de este dataset las define un modelo de dbt: edítalas allí.</p>
+  {% elif not spec.primary_key %}
+  <p class="aviso-info">Este dataset se cargó sin llave, así que no hay forma de saber a qué fila corresponde cada dato nuevo.
+    Para agregar columnas desde otro archivo, carga el dataset de nuevo eligiendo una llave.</p>
+  {% else %}
+  <form class="opcion-carga formulario" method="post" action="/fuentes/{{ spec.name }}/complementar" enctype="multipart/form-data">
+    <div class="encabezado">
+      <p class="tenue">Sube un archivo con la llave (<span class="mono">{{ spec.primary_key | join(", ") }}</span>) y las
+        columnas nuevas. Cada dato se une a la fila que tenga la misma llave. Las columnas que ya existen no se modifican:
+        el archivo solo puede traer columnas nuevas. Las filas del archivo que no coincidan con ninguna se ignoran.</p>
+    </div>
+    <label class="zona-archivo">
+      <input type="file" name="archivo" required accept=".csv,.txt,.tsv,.xlsx,.json,.parquet" data-nombre-archivo>
+      <span data-texto-archivo>Elige un archivo o arrástralo aquí</span>
+    </label>
+    <button class="btn primario" type="submit">Agregar columnas</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -6,6 +6,7 @@ compilación. Las peticiones de HTMX (cabecera HX-Request) reciben solo el fragm
 from __future__ import annotations
 
 import secrets
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ ESTADOS = {   # estado de una carga -> (clase css, ícono, etiqueta)
     "running": ("neutro", "…", "En curso"),
     None: ("neutro", "○", "Sin cargas"),
 }
+TIPOS_CARGA = {"carga": "La fuente", "agregado": "Registros agregados", "complemento": "Columnas agregadas"}
 REGLAS = {"not_null": "sin vacíos", "unique": "valores únicos", "non_negative": "no negativo",
           "range": "dentro de rango", "in_set": "valores permitidos", "regex": "formato"}
 
@@ -119,7 +121,8 @@ def fmt_celda(v: Any) -> str:
 templates.env.filters.update(num=fmt_num, compacto=fmt_compacto, fecha=fmt_fecha, hace=fmt_hace,
                              pct=fmt_pct, celda=fmt_celda)
 templates.env.globals.update(ESTADOS=ESTADOS, REGLAS=REGLAS, OPERADORES=consultas.OPERADORES,
-                             NUMERICOS=datos.NUMERICOS, CATEGORIAS_BITACORA=CATEGORIAS_BITACORA)
+                             NUMERICOS=datos.NUMERICOS, CATEGORIAS_BITACORA=CATEGORIAS_BITACORA,
+                             TIPOS_CARGA=TIPOS_CARGA)
 
 
 # -------------------------------------------------------------------------- acceso
@@ -166,9 +169,33 @@ def conexion():
         yield conn
 
 
+def _lateral(request: Request) -> dict[str, Any] | None:
+    """Lo que muestra el marco de cada página: datasets recientes y el resumen de la franja de estado.
+    Si la base no responde devuelve None y la página (por ejemplo la de error) se muestra sin ello."""
+    # la misma conexión que reciben las rutas, también cuando la aplicación la reemplaza (pruebas)
+    proveedor = request.app.dependency_overrides.get(conexion, conexion)
+    try:
+        with contextmanager(proveedor)() as conn:
+            items = datos.catalogo(conn)
+    except Exception:  # noqa: BLE001 - el marco nunca debe tumbar la página
+        return None
+    fechados = sorted((d for d in items if d["construida_en"]), key=lambda d: d["construida_en"], reverse=True)
+    return {
+        "recientes": (fechados + [d for d in items if not d["construida_en"]])[:5],
+        "datasets": len(items),
+        "filas": sum(d["filas"] for d in items),
+        "ultima": fechados[0]["construida_en"] if fechados else None,
+    }
+
+
 def render(request: Request, plantilla: str, status_code: int = 200, headers: dict[str, str] | None = None,
            **contexto: Any) -> HTMLResponse:
     contexto.setdefault("admin", puede_administrar(request))
+    # Los fragmentos (plantillas «_…») no llevan el marco de la página. Sin sesión válida no se muestra
+    # nada del catálogo: la página de ingreso no debe revelar qué datasets hay.
+    if "lateral" not in contexto and not plantilla.startswith("_"):
+        visible = not claves_acceso() or _clave_valida(request.cookies.get(COOKIE))
+        contexto["lateral"] = _lateral(request) if visible else None
     return templates.TemplateResponse(request, plantilla, contexto, status_code=status_code, headers=headers)
 
 

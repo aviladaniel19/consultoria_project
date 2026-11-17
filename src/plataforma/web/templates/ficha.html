@@ -2,6 +2,19 @@
 {% from "_iconos.html" import icono %}
 {% from "_macros.html" import estado, capa_chip, nombre_capa %}
 {% block titulo %}{{ f.titulo }}{% endblock %}
+{% block lateral %}
+<div>
+  <span class="rotulo">Columnas del dataset <span>{{ f.columnas | length }}</span></span>
+  <div class="arbol">
+    <div class="raiz">{{ icono("tabla") }}{{ f.capa }}.{{ f.nombre }}</div>
+    <ul>
+      {% for c in f.columnas %}
+      <li title="{{ c.name }} · {{ c.tipo }}">{{ icono("columna") }}<span>{{ c.name }}</span><small>{{ c.tipo }}</small></li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endblock %}
 {% block contenido %}
 <nav class="miga" aria-label="Ruta">
   <a href="/">Catálogo</a><span aria-hidden="true">›</span>
@@ -10,16 +23,14 @@
 </nav>
 
 <section class="cabecera-ficha">
+ <div class="cabecera-top">
   <div>
+    <span class="archivo">{{ icono("tabla") }}{{ f.capa }}.{{ f.nombre }}</span>
     <h1>{{ f.titulo }}</h1>
     {% if f.descripcion %}<p class="lead">{{ f.descripcion }}</p>{% endif %}
     <div class="datos-clave">
       {{ capa_chip(f.capa) }}
-      <span class="num"><b>{{ f.filas | num }}</b> {{ "fila" if f.filas == 1 else "filas" }}</span>
-      <span><b>{{ f.columnas | length }}</b> columnas</span>
-      {% if f.construida_en %}<span>Actualizado <b>{{ f.construida_en | fecha }}</b></span>{% endif %}
       {% if f.fuente %}{{ estado(f.fuente.ultimo_estado) }}{% endif %}
-      <span class="mono">{{ f.capa }}.{{ f.nombre }}</span>
     </div>
   </div>
   <div class="botonera">
@@ -27,6 +38,9 @@
     <form method="post" action="/fuentes/{{ f.fuente.name }}/actualizar">
       <button class="btn" type="submit" title="Vuelve a leer la fuente y publica los cambios">{{ icono("actualizar") }}Actualizar datos</button>
     </form>
+    {% endif %}
+    {% if admin and f.fuente %}
+    <a class="btn" href="/fuentes/{{ f.fuente.name }}/editar" title="Quitar, renombrar o agregar columnas, y agregar registros">{{ icono("editar") }}Editar dataset</a>
     {% endif %}
     <a class="btn primario" href="/explorar/{{ f.capa }}/{{ f.nombre }}">{{ icono("filtro") }}Explorar y filtrar</a>
     <details class="menu-descarga">
@@ -39,18 +53,25 @@
       </div>
     </details>
   </div>
+ </div>
+ <div class="meta-cajas">
+   <div><span class="t">Tabla</span><b title="{{ f.capa }}.{{ f.nombre }}">{{ f.capa }}.{{ f.nombre }}</b></div>
+   <div><span class="t">Filas</span><b class="num c-info">{{ f.filas | num }} {{ "fila" if f.filas == 1 else "filas" }}</b></div>
+   <div><span class="t">Columnas</span><b class="num c-ambar">{{ f.columnas | length }} columnas</b></div>
+   <div><span class="t">Actualizado</span><b class="c-ok">{{ (f.construida_en | fecha) if f.construida_en else "—" }}</b></div>
+ </div>
 </section>
 
 <section>
   <div class="pestanas" role="tablist" aria-label="Información del dataset">
     {% for clave, etiqueta in pestanas.items() %}
-    <button role="tab" type="button" id="tab-{{ clave }}" data-pestana="{{ clave }}" aria-controls="panel"
-            aria-selected="{{ 'true' if clave == pestana else 'false' }}"
+    <button role="tab" type="button" id="tab-{{ clave }}" data-pestana="{{ clave }}"
+            aria-selected="{{ 'true' if clave == pestana else 'false' }}" tabindex="{{ 0 if clave == pestana else -1 }}"
             hx-get="/datos/{{ f.capa }}/{{ f.nombre }}/{{ clave }}" hx-target="#panel-contenido" hx-indicator="#panel">{{ etiqueta }}</button>
     {% endfor %}
   </div>
-  <div id="panel" class="panel" role="tabpanel">
-    <div class="cargando"><span class="punto"></span>Cargando…</div>
+  <div id="panel" class="panel" role="tabpanel" aria-labelledby="tab-{{ pestana }}">
+    <div class="cargando"><span class="punto" aria-hidden="true"></span>Cargando…</div>
     <div id="panel-contenido" class="panel-contenido">
       {% include "_pestana_vista.html" %}
     </div>

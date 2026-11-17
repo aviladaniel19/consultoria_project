@@ -44,7 +44,7 @@
 {% else %}
 <section class="encabezado">
   <h2>Vista previa</h2>
-  <div class="tabla-scroll">
+  <div class="tabla-scroll" role="region" tabindex="0" aria-label="Vista previa del archivo">
     <table>
       <thead><tr>{% for c in columnas %}<th scope="col">{{ c.original }}</th>{% endfor %}</tr></thead>
       <tbody>
@@ -58,7 +58,7 @@
 
 <form class="encabezado" method="post" action="/cargar/publicar/{{ p.nombre }}">
   <h2>Columnas detectadas</h2>
-  <div class="tabla-scroll">
+  <div class="tabla-scroll" role="region" tabindex="0" aria-label="Columnas detectadas">
     <table>
       <thead><tr><th scope="col">Columna en la fuente</th><th scope="col">Tipo detectado</th><th scope="col">Nombre al publicar</th><th scope="col">Llave</th><th scope="col">Obligatoria</th><th scope="col">En la vista previa</th><th scope="col">Descripción (opcional)</th></tr></thead>
       <tbody>

@@ -1,0 +1,82 @@
+# Fuente creada desde la plataforma web el 2026-11-10 19:36.
+# Se puede editar a mano: es la configuración de la fuente (ver sources/_plantilla.yml).
+
+name: base_credito_hipotecario_2
+title: Base Credito Hipotecario 2
+description: prueba
+tags:
+- credito
+- finanzas
+type: file
+connection:
+  path: data/landing/base_credito_hipotecario_2.xlsx
+  format: xlsx
+  options: {}
+primary_key:
+- Número de Identificación
+contract:
+  required_columns:
+  - Número de Identificación
+  - Caso No
+  - ETAPA CONSECUCION DOC
+  - FRONT CONSTRUCTORA
+  checks:
+  - column: Número de Identificación
+    rule: not_null
+    severity: error
+  - column: Número de Identificación
+    rule: unique
+    severity: warn
+  - column: Caso No
+    rule: not_null
+    severity: warn
+  - column: ETAPA CONSECUCION DOC
+    rule: not_null
+    severity: warn
+  - column: FRONT CONSTRUCTORA
+    rule: not_null
+    severity: warn
+preview_columns:
+- Número de Identificación
+- Caso No
+- ETAPA CONSECUCION DOC
+- FRONT INTERNO
+- FRONT CONSTRUCTORA
+- FRONT REGIONAL
+- REGIONAL
+- Proceso
+- Actividad
+- Estado de la tarea
+- Fecha creación proceso
+- Actividad vence en
+- Fecha solución
+- Nombre usuario
+- Número Caso
+- Etapa
+- Fecha de Solicitud (Desde)
+- Número de Identificación.1
+- Numero Tramite
+- Destino Económico
+- Departamento
+- Ciudad
+- Constructora
+- Proyecto
+- Tipo Finalidad
+- Abogado Preliminar
+- Abogado Legalizadora
+- Analista Seguimiento Asignado
+- Analista Legalización Asignado
+- Fecha Inicio Etapa Actual
+- Días en Etapa
+- Fecha Inicio Actividad Actual
+- Días en Actividad
+- Fecha Inicio de Legalización
+- Días de Legalización
+- Desembolsado
+- AÑO APROBACION
+- MES APROBACION
+- DIA APROBACION
+- GESTION F.I
+- DIAS EN PROCESO
+- RANGO DIAS EN PROCESO TOTAL
+- IND DE GESTIÓN PROCESO

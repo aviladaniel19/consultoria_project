@@ -21,6 +21,7 @@
         from {{ source('origen', fuente) }} b
         join {{ source('meta', 'runs') }} r on r.run_id = b._run_id
         where r.status in ('success', 'success_with_warnings')
+          and r.kind <> 'complemento'   -- los complementos traen solo columnas nuevas, no filas completas
     ) v
     where v._rn = 1
 {% endmacro %}

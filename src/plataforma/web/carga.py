@@ -7,11 +7,12 @@ publicación automática deja el dataset en el catálogo.
 """
 from __future__ import annotations
 
-import csv
 import json
+import logging
 import os
 import re
 import tempfile
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,9 +22,11 @@ import yaml
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 
+from .. import almacen
+from ..almacen import AlmacenError
 from ..config import get_settings
+from ..ingestion.archivos import EXTENSIONES, detectar_csv, leer_muestra
 from ..ingestion.engine import make_extractor
-from ..ingestion.file import READERS
 from ..publicacion import despublicar, nombre_columna
 from ..quality.profiling import infer_schema
 from ..registry.loader import RegistryError, load_file
@@ -35,7 +38,7 @@ from . import tareas
 from .rutas import COLOMBIA, es_htmx, hay_sesion, puede_administrar, render, sesion
 
 router = APIRouter(include_in_schema=False)
-EXTENSIONES = {".csv": "csv", ".txt": "csv", ".tsv": "csv", ".xlsx": "xlsx", ".json": "json", ".parquet": "parquet"}
+log = logging.getLogger(__name__)
 TIPOS = {"numeric": "número", "datetime": "fecha", "text": "texto", "boolean": "sí/no",
          "object": "objeto JSON", "unknown": "sin datos"}
 SEPARADORES = {",": "coma (,)", ";": "punto y coma (;)", "\t": "tabulador", "|": "barra (|)"}
@@ -108,36 +111,24 @@ def _guardar_subida(archivo: UploadFile, destino: Path) -> bool:
         tmp.unlink(missing_ok=True)
 
 
+def _subir_a_almacen(archivo: UploadFile, uri: str) -> bool:
+    """Sube un archivo recibido a S3. Primero lo guarda en un temporal local, con el límite de tamaño,
+    y solo si cabe lo sube: así un archivo demasiado grande nunca toca el objeto que ya había.
+    Devuelve False si supera el límite; lanza AlmacenError si S3 falla."""
+    carpeta = _rutas()[1] / ".subidas"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    temporal = carpeta / f"{uuid.uuid4().hex}{Path(almacen.partir(uri)[1]).suffix}"
+    try:
+        if not _guardar_subida(archivo, temporal):
+            return False
+        almacen.subir(temporal, uri)
+        return True
+    finally:
+        temporal.unlink(missing_ok=True)
+
+
 def _guardar_pendiente(datos: dict[str, Any]) -> None:
     (_rutas()[2] / f"{datos['nombre']}.json").write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
-
-
-def detectar_csv(ruta: Path) -> dict[str, str]:
-    """Separador, codificación y separador decimal de un CSV, a partir de sus primeros 64 KB."""
-    crudo = ruta.read_bytes()[:65536]
-    if len(crudo) == 65536 and b"\n" in crudo:
-        crudo = crudo[: crudo.rfind(b"\n") + 1]   # no cortar un carácter de varios bytes
-    try:
-        texto, codificacion = crudo.decode("utf-8-sig"), "utf-8-sig"
-    except UnicodeDecodeError:
-        texto, codificacion = crudo.decode("latin-1"), "latin-1"
-    try:
-        sep = csv.Sniffer().sniff(texto, delimiters=",;\t|").delimiter
-    except csv.Error:
-        sep = ","
-    opciones = {"sep": sep, "encoding": codificacion}
-    if sep == ";" and re.search(r"\d,\d", texto):
-        opciones["decimal"] = ","             # típico de Excel con configuración regional de Colombia
-    return opciones
-
-
-def leer_muestra(ruta: Path, formato: str, opciones: dict[str, Any], filas: int = 200) -> list[dict[str, Any]]:
-    kwargs = dict(opciones)
-    if formato == "csv":
-        kwargs["nrows"] = filas
-    df = READERS[formato](ruta, **kwargs).head(filas)
-    # mismo camino que la ingesta: NaN -> null, fechas -> ISO 8601
-    return json.loads(df.to_json(orient="records", date_format="iso", force_ascii=False))
 
 
 def _spec_api(p: dict[str, Any], max_records: int | None = None) -> SourceSpec:
@@ -162,7 +153,7 @@ def _yaml_fuente(p: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
         d["tags"] = p["etiquetas"]
     if p["tipo"] == "file":
         d["type"] = "file"
-        d["connection"] = {"path": (get_settings().landing_dir / p["archivo"]).as_posix(),
+        d["connection"] = {"path": p.get("ruta_remota") or (get_settings().landing_dir / p["archivo"]).as_posix(),
                            "format": p["formato"], "options": p["opciones"]}
     else:
         conn: dict[str, Any] = {"base_url": p["url"]}
@@ -337,6 +328,15 @@ def publicar(request: Request, nombre: str, llave: str = Form(""), obligatorias:
     ruta = fuentes / f"{nombre}.yml"
     if ruta.exists():
         return _render_revisar(request, p, f"Ya existe la fuente «{nombre}».", 400)
+    subido: str | None = None
+    if p["tipo"] == "file" and almacen.activo():
+        # el archivo se sube primero: la configuración nunca apunta a un objeto que no existe
+        subido = almacen.uri_destino(p["archivo"])
+        try:
+            almacen.subir(_rutas()[1] / p["archivo"], subido)
+        except AlmacenError as e:
+            return _render_revisar(request, p, f"No se pudo guardar el archivo en S3: {e}", 400)
+        p = p | {"ruta_remota": subido}
     cabecera = (f"# Fuente creada desde la plataforma web el {datetime.now(COLOMBIA):%Y-%m-%d %H:%M}.\n"
                 "# Se puede editar a mano: es la configuración de la fuente (ver sources/_plantilla.yml).\n\n")
     ruta.write_text(cabecera + yaml.safe_dump(_yaml_fuente(p, f), sort_keys=False, allow_unicode=True),
@@ -345,7 +345,14 @@ def publicar(request: Request, nombre: str, llave: str = Form(""), obligatorias:
         load_file(ruta)                       # misma validación que `plataforma validate`
     except RegistryError as e:
         ruta.unlink(missing_ok=True)
+        if subido:
+            try:
+                almacen.borrar(subido)
+            except AlmacenError:
+                log.warning("no se pudo borrar %s tras una configuración inválida", subido)
         return _render_revisar(request, p, f"La configuración no es válida: {e}", 400)
+    if subido:                                # ya está en S3: la copia local del asistente sobra
+        (_rutas()[1] / p["archivo"]).unlink(missing_ok=True)
     (pendientes / f"{nombre}.json").unlink(missing_ok=True)
     tareas.lanzar(nombre)
     return RedirectResponse(f"/cargar/progreso/{nombre}", 303)
@@ -384,17 +391,30 @@ def reemplazar_archivo(request: Request, nombre: str, archivo: UploadFile = File
     spec = _spec(nombre)
     if not isinstance(spec.connection, FileConnection):
         raise HTTPException(400, "Solo las fuentes de tipo archivo aceptan un archivo nuevo.")
-    landing = get_settings().landing_dir.resolve()
-    destino = Path(spec.connection.path).resolve()
-    if landing not in destino.parents:        # nunca escribir fuera de la zona de aterrizaje
-        raise HTTPException(400, "El archivo de esta fuente no está en la zona de aterrizaje.")
-    if Path(archivo.filename or "").suffix.lower() != destino.suffix.lower():
+    actual = spec.connection.path
+    remoto = almacen.es_s3(actual)
+    if remoto:
+        if not almacen.en_almacen(actual):    # nunca escribir en un bucket o prefijo que no sea el de la plataforma
+            raise HTTPException(400, "El archivo de esta fuente no está en el almacenamiento de la plataforma.")
+        destino, sufijo = None, Path(almacen.partir(actual)[1]).suffix
+    else:
+        landing = get_settings().landing_dir.resolve()
+        destino = Path(actual).resolve()
+        if landing not in destino.parents:    # nunca escribir fuera de la zona de aterrizaje
+            raise HTTPException(400, "El archivo de esta fuente no está en la zona de aterrizaje.")
+        sufijo = destino.suffix
+    if Path(archivo.filename or "").suffix.lower() != sufijo.lower():
         return render(request, "error.html", 400, titulo="Formato distinto", seccion="salud",
                       con_sesion=hay_sesion(request),
-                      mensaje=f"El archivo nuevo debe tener la misma extensión que el original ({destino.suffix}).")
+                      mensaje=f"El archivo nuevo debe tener la misma extensión que el original ({sufijo}).")
     if nombre in tareas.en_curso():
         raise HTTPException(409, "La fuente se está cargando; espera a que termine.")
-    if not _guardar_subida(archivo, destino):
+    try:
+        cabe = _subir_a_almacen(archivo, actual) if remoto else _guardar_subida(archivo, destino)
+    except AlmacenError as e:
+        return render(request, "error.html", 502, titulo="No se pudo guardar el archivo", seccion="salud",
+                      con_sesion=hay_sesion(request), mensaje=f"{e} El archivo anterior se conserva.")
+    if not cabe:
         return render(request, "error.html", 413, titulo="Archivo demasiado grande", seccion="salud",
                       con_sesion=hay_sesion(request),
                       mensaje=f"El archivo supera el máximo de {get_settings().max_subida_mb} MB. "
@@ -421,8 +441,15 @@ def eliminar(nombre: str, _a: None = Depends(admin)):
         catalog.eliminar_fuente(c, nombre)
         c.exec_driver_sql(f"DROP TABLE IF EXISTS origen.{quote_ident(spec.origen_table)}")
     if isinstance(spec.connection, FileConnection):
-        archivo = Path(spec.connection.path).resolve()
-        if get_settings().landing_dir.resolve() in archivo.parents:
-            archivo.unlink(missing_ok=True)
+        if almacen.es_s3(spec.connection.path):
+            if almacen.en_almacen(spec.connection.path):      # solo lo que subió la plataforma
+                try:
+                    almacen.borrar(spec.connection.path)
+                except AlmacenError as e:
+                    log.warning("la fuente %s se eliminó, pero su archivo quedó en S3: %s", nombre, e)
+        else:
+            archivo = Path(spec.connection.path).resolve()
+            if get_settings().landing_dir.resolve() in archivo.parents:
+                archivo.unlink(missing_ok=True)
     (get_settings().sources_dir / f"{nombre}.yml").unlink(missing_ok=True)
     return RedirectResponse("/salud", 303)

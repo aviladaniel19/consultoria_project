@@ -53,11 +53,12 @@ def register_source(conn: Connection, spec: SourceSpec) -> None:
 
 
 # ------------------------------------------------------------------ ejecuciones
-def start_run(conn: Connection, run_id: UUID, source: str, cursor_before: str | None) -> None:
+def start_run(conn: Connection, run_id: UUID, source: str, cursor_before: str | None,
+              kind: str = "carga") -> None:
     conn.execute(text("""
-        INSERT INTO meta.runs (run_id, source_name, status, cursor_before)
-        VALUES (:id, :src, 'running', :cur)
-    """), dict(id=run_id, src=source, cur=cursor_before))
+        INSERT INTO meta.runs (run_id, source_name, status, cursor_before, kind)
+        VALUES (:id, :src, 'running', :cur, :kind)
+    """), dict(id=run_id, src=source, cur=cursor_before, kind=kind))
 
 
 def finish_run(conn: Connection, run_id: UUID, status: str, *, extracted: int = 0, loaded: int = 0,

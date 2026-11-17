@@ -121,15 +121,16 @@ def ficha(conn: Connection, capa: str, nombre: str) -> dict[str, Any]:
         "SELECT obj_description(format('%I.%I', CAST(:s AS text), CAST(:t AS text))::regclass)"),
         {"s": capa, "t": nombre}).scalar()
     titulo, descripcion = titulo_y_descripcion(comentario, nombre)
-    fila = conn.execute(text("SELECT construida_en, filas, columnas FROM meta.construcciones WHERE tabla = :t"),
-                        {"t": f"{capa}.{nombre}"}).first()
-    construida, guardadas, nombres = fila if fila else (None, None, None)
+    fila = conn.execute(text("SELECT construida_en, filas, columnas, construida_por FROM meta.construcciones "
+                             "WHERE tabla = :t"), {"t": f"{capa}.{nombre}"}).first()
+    construida, guardadas, nombres, duenio = fila if fila else (None, None, None, None)
     filas = _filas(conn, capa, nombre, guardadas)
     for c in cols:
         c["tipo"] = tipo_legible(c["type"])
     return {"capa": capa, "nombre": nombre, "titulo": titulo, "descripcion": descripcion,
             "columnas": cols, "filas": filas, "construida_en": construida,
             "nombres": nombres or {},                      # columna en la fuente -> columna publicada
+            "duenio": duenio,                              # 'plataforma' o 'dbt'
             "fuente": _fuentes(conn).get(nombre) if capa == "estandarizado" else None}
 
 
@@ -253,7 +254,7 @@ def cargas(conn: Connection, fuente: str, limite: int = 30) -> list[dict[str, An
     """Últimas cargas de una fuente, de la más antigua a la más reciente."""
     filas = [dict(r) for r in conn.execute(text("""
         SELECT run_id, started_at, finished_at, status, records_extracted, records_loaded,
-               cursor_after, schema_version, error
+               cursor_after, schema_version, error, kind
         FROM meta.runs WHERE source_name = :f ORDER BY started_at DESC LIMIT :l
     """), {"f": fuente, "l": limite}).mappings()]
     return filas[::-1]
@@ -266,7 +267,7 @@ def reglas_ultima_carga(conn: Connection, fuente: str) -> list[dict[str, Any]]:
                q.passed, q.detail
         FROM meta.quality_results q
         WHERE q.run_id = (SELECT run_id FROM meta.runs WHERE source_name = :f AND records_loaded > 0
-                          ORDER BY started_at DESC LIMIT 1)
+                          AND kind <> 'complemento' ORDER BY started_at DESC LIMIT 1)
         ORDER BY q.passed, q.column_name
     """), {"f": fuente}).mappings()]
 
@@ -281,7 +282,7 @@ def perfiles_por_tipo(conn: Connection, fuente: str) -> list[dict[str, Any]]:
         SELECT column_name, inferred_type, n, null_rate, n_distinct, min_value, max_value, mean, p50
         FROM meta.column_profiles
         WHERE run_id = (SELECT run_id FROM meta.runs WHERE source_name = :f AND records_loaded > 0
-                        ORDER BY started_at DESC LIMIT 1)
+                        AND kind = 'carga' ORDER BY started_at DESC LIMIT 1)
         ORDER BY null_rate DESC, column_name
     """), {"f": fuente}).mappings().all()
     grupos: dict[str, list[dict[str, Any]]] = {g: [] for g in [*GRUPOS_TIPO.values(), "Otros"]}

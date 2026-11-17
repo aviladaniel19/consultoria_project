@@ -2,16 +2,28 @@
 (function () {
   "use strict";
 
-  // ---- tema claro / oscuro (el valor inicial lo fija un script en <head> para evitar parpadeo)
-  function guardarTema(tema) {
-    document.documentElement.setAttribute("data-theme", tema);
-    try { localStorage.setItem("tema", tema); } catch (e) { /* almacenamiento bloqueado */ }
+  // ---- tema claro / oscuro: el botón cambia el <meta name="color-scheme"> y el CSS lo refleja.
+  // El valor inicial lo aplica un script en <head>. Sin elección guardada se sigue al sistema.
+  var metaTema = document.querySelector('meta[name="color-scheme"]');
+  var sistemaOscuro = matchMedia("(prefers-color-scheme: dark)");
+  function temaVisible() {
+    var c = metaTema.content;
+    return c === "dark" || c === "light" ? c : (sistemaOscuro.matches ? "dark" : "light");
   }
+  function aplicarTema(valor) { metaTema.content = valor === "dark" || valor === "light" ? valor : "light dark"; }
   document.addEventListener("click", function (ev) {
-    var btn = ev.target.closest("[data-cambiar-tema]");
-    if (!btn) return;
-    var actual = document.documentElement.getAttribute("data-theme");
-    guardarTema(actual === "dark" ? "light" : "dark");
+    if (!ev.target.closest("[data-cambiar-tema]")) return;
+    var destino = temaVisible() === "dark" ? "light" : "dark";
+    // si el destino coincide con el sistema, el usuario deshace su ajuste: no se fija (así sigue al
+    // sistema cuando este cambie de tema por la noche); solo se guarda lo que difiere de él
+    var valor = destino === (sistemaOscuro.matches ? "dark" : "light") ? null : destino;
+    aplicarTema(valor);
+    try { if (valor) localStorage.setItem("tema", valor); else localStorage.removeItem("tema"); } catch (e) { /* bloqueado */ }
+  });
+  window.addEventListener("storage", function (ev) {   // otra pestaña cambió el tema
+    if (ev.key === "tema" || ev.key === null) {
+      try { aplicarTema(localStorage.getItem("tema")); } catch (e) { /* bloqueado */ }
+    }
   });
 
   // ---- buscador universal: Ctrl+K o "/" lo enfocan; flechas recorren resultados; Esc cierra
@@ -22,7 +34,11 @@
     if ((ev.key === "k" && (ev.ctrlKey || ev.metaKey)) || (ev.key === "/" && !enCampo)) {
       if (buscador) { ev.preventDefault(); buscador.focus(); buscador.select(); }
     }
-    if (ev.key === "Escape" && resultados) { resultados.innerHTML = ""; }
+    if (ev.key === "Escape" && resultados) { resultados.replaceChildren(); }
+    if (ev.key === "Escape") {
+      var abierto = document.querySelector(".menu-descarga[open]");
+      if (abierto) { abierto.removeAttribute("open"); abierto.querySelector("summary").focus(); }
+    }
     var esFlecha = ev.key === "ArrowDown" || ev.key === "ArrowUp";
     if (esFlecha && resultados && (resultados.contains(document.activeElement) || document.activeElement === buscador)) {
       var enlaces = Array.prototype.slice.call(resultados.querySelectorAll("a"));
@@ -34,7 +50,7 @@
     }
   });
   document.addEventListener("click", function (ev) {
-    if (resultados && !ev.target.closest(".buscador")) resultados.innerHTML = "";
+    if (resultados && !ev.target.closest(".buscador")) resultados.replaceChildren();
     var menu = document.querySelector(".menu-descarga[open]");
     if (menu && !ev.target.closest(".menu-descarga")) menu.removeAttribute("open");
   });
@@ -103,8 +119,25 @@
     if (!tab) return;
     tab.parentElement.querySelectorAll('[role="tab"]').forEach(function (t) {
       t.setAttribute("aria-selected", t === tab ? "true" : "false");
+      t.tabIndex = t === tab ? 0 : -1;                       // solo la activa entra en el orden de Tab
     });
+    var panel = document.querySelector('[role="tabpanel"][aria-labelledby]');
+    if (panel) panel.setAttribute("aria-labelledby", tab.id);
     history.replaceState(null, "", "#" + tab.dataset.pestana);
+  });
+  // flechas, Inicio y Fin mueven el foco entre pestañas; Enter o espacio la activan. El contenido se
+  // pide al servidor, así que no se activa al pasar: cada flecha sería una petición.
+  document.addEventListener("keydown", function (ev) {
+    var tab = ev.target.closest && ev.target.closest('.pestanas [role="tab"]');
+    if (!tab) return;
+    var tabs = Array.prototype.slice.call(tab.parentElement.querySelectorAll('[role="tab"]'));
+    var i = tabs.indexOf(tab);
+    var j = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i - 1 + tabs.length) % tabs.length,
+              Home: 0, End: tabs.length - 1 }[ev.key];
+    if (j === undefined) return;
+    ev.preventDefault();
+    tabs[j].focus();
+    tabs[j].scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   document.addEventListener("DOMContentLoaded", function () {
     var hash = location.hash.replace("#", "");
@@ -150,4 +183,81 @@
     form.querySelector("details.avanzado").open = true;
     ev.target.textContent = "Paginación de datos.gov.co configurada";
   });
+})();
+
+// ---- validación de formularios: el error aparece solo después de que la persona interactúa
+(function () {
+  "use strict";
+  var contador = 0, anuncio = null;
+
+  // una región cortés para toda la página: anuncia el error al salir del campo, un instante
+  // después para no pisar la lectura del campo siguiente
+  function anunciar(texto) {
+    if (!anuncio) {
+      anuncio = document.createElement("div");
+      anuncio.className = "solo-lector";
+      anuncio.setAttribute("aria-live", "polite");
+      document.body.append(anuncio);
+    }
+    anuncio.textContent = "";
+    setTimeout(function () { anuncio.textContent = texto; }, 400);
+  }
+  function nombreDe(campo) {
+    var etiqueta = campo.labels && campo.labels[0];
+    if (!etiqueta) return "";
+    var copia = etiqueta.cloneNode(true);
+    copia.querySelectorAll("input, select, textarea, .error-campo").forEach(function (n) { n.remove(); });
+    return copia.textContent.replace(/\s+/g, " ").trim();
+  }
+  // el mensaje solo se enlaza con aria-describedby mientras se muestra: el texto al que apunta
+  // aria-describedby se lee aunque esté oculto
+  function describir(campo, id, mostrar) {
+    var ids = (campo.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (x) { return x && x !== id; });
+    if (mostrar) ids.push(id);
+    if (ids.length) campo.setAttribute("aria-describedby", ids.join(" "));
+    else campo.removeAttribute("aria-describedby");
+  }
+  function revisar(campo, anunciarError) {
+    if (!campo.willValidate || campo.type === "hidden") return;
+    var invalido = campo.matches(":user-invalid");   // solo tras interactuar o intentar enviar
+    campo.setAttribute("aria-invalid", invalido ? "true" : "false");
+    var aviso = campo._aviso;
+    if (!invalido) {
+      if (aviso) { describir(campo, aviso.id, false); aviso.remove(); campo._aviso = null; }
+      return;
+    }
+    if (!aviso) {
+      aviso = campo._aviso = document.createElement("span");
+      aviso.className = "error-campo";
+      aviso.id = "error-campo-" + (++contador);
+      aviso.setAttribute("aria-hidden", "true");     // se ve; el lector de pantalla lo recibe como descripción
+      var etiqueta = campo.closest("label");
+      if (etiqueta && !etiqueta.classList.contains("zona-archivo")) etiqueta.append(aviso);
+      else (etiqueta || campo).insertAdjacentElement("afterend", aviso);
+    }
+    var previo = aviso.textContent;
+    aviso.textContent = campo.validationMessage;
+    describir(campo, aviso.id, true);
+    if (anunciarError && previo !== aviso.textContent) anunciar((nombreDe(campo) + ": " + aviso.textContent).replace(/^: /, ""));
+  }
+
+  // un campo con restricciones empieza en aria-invalid="false": Firefox y Safari exponen un campo
+  // obligatorio vacío como inválido desde que carga la página
+  function iniciar(raiz) {
+    if (!raiz.querySelectorAll) return;
+    raiz.querySelectorAll("[required], [min], [max], [pattern], input[type=url], input[type=email]").forEach(function (c) {
+      if (c.willValidate && !c.hasAttribute("aria-invalid")) c.setAttribute("aria-invalid", "false");
+    });
+  }
+  document.addEventListener("DOMContentLoaded", function () { iniciar(document); });
+  document.addEventListener("htmx:load", function (ev) { iniciar(ev.target); });
+
+  ["focusout", "change", "input"].forEach(function (tipo) {
+    document.addEventListener(tipo, function (ev) {
+      var c = ev.target;
+      if (c.matches && c.matches("input, select, textarea")) revisar(c, tipo !== "input");
+    }, true);
+  });
+  // tras un envío fallido el navegador lleva el foco al primer campo inválido y el lector lo anuncia
+  document.addEventListener("invalid", function (ev) { revisar(ev.target, false); }, true);
 })();

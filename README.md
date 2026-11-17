@@ -58,7 +58,9 @@ cp .env.example .env            # en Windows: copy .env.example .env
 
 **Windows:** doble clic en `iniciar.bat`. Abre Docker Desktop si hace falta,
 actualiza la imagen si el código cambió, levanta PostgreSQL y la plataforma web,
-y espera a que respondan.
+y espera a que respondan. Al final indica el modo: `MODO LOCAL` (los archivos que subes se guardan en
+`data\landing`). Con `iniciar.bat aws` los guarda en un S3 simulado
+([ver más abajo](#archivos-en-s3-y-pruebas-con-un-emulador-de-aws-opcional)).
 
 **macOS / Linux:**
 
@@ -102,6 +104,88 @@ aunque los datos ya publicados siguen en PostgreSQL. Con un *Disk* montado en `/
 (plan de pago), define además `PLATAFORMA_SOURCES_DIR=data/sources` para que ambos
 queden en el disco.
 
+## Archivos en S3 y pruebas con un emulador de AWS (opcional)
+
+Por defecto los archivos que se suben desde la web viven en `data/landing/`. Si defines
+`PLATAFORMA_LANDING_BUCKET`, al **publicar** una fuente su archivo se sube a ese bucket de S3 y la fuente
+queda apuntando a `s3://bucket/landing/nombre.csv`. Así los archivos sobreviven a un contenedor que se
+reinicia o se reemplaza, y los pueden compartir varias instancias. Lo mismo vale para **reemplazar** el
+archivo (sube el nuevo; si no cabe en `PLATAFORMA_MAX_SUBIDA_MB`, el anterior queda intacto) y para
+**eliminar** la fuente (borra su objeto). Solo se tocan los objetos del bucket y el prefijo de la plataforma:
+una fuente escrita a mano que apunte a otro bucket se puede leer, pero la web nunca la reemplaza ni la borra.
+
+La conexión usa las variables estándar de AWS (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+`AWS_DEFAULT_REGION`, o un rol de IAM). El bucket lo crea quien administra la cuenta: la aplicación no lo
+crea. Hace falta `boto3` (`pip install 'plataforma-datos[aws]'`); la imagen de Docker ya lo trae.
+
+### Probarlo sin una cuenta de AWS, con LocalStack
+
+El `docker-compose.yml` incluye [LocalStack](https://docs.localstack.cloud) en el perfil `aws`; no arranca
+con el resto.
+
+1. Crea una cuenta en <https://app.localstack.cloud> y copia tu token personal.
+2. Guárdalo en un archivo `.env.localstack` (git lo ignora; solo lo lee ese servicio, no la API):
+
+   ```text
+   LOCALSTACK_AUTH_TOKEN=ls-xxxx-xxxx
+   ```
+
+3. Levanta todo con el archivo `docker-compose.aws.yml`, que apunta la API y la CLI al emulador. Al arrancar,
+   LocalStack crea el bucket `plataforma-landing` (`docker/localstack-init.sh`). En Windows basta con:
+
+   ```bat
+   iniciar.bat aws
+   ```
+
+   (comprueba que exista el token, levanta los tres servicios y al final imprime `MODO AWS`). En cualquier
+   sistema, el comando equivalente es:
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.aws.yml --profile aws up -d --build db api localstack
+   ```
+
+4. Sube un archivo desde <http://localhost:8000/cargar>: tras publicar, el objeto aparece en el bucket.
+   Para verlo desde tu equipo, apunta el AWS CLI o boto3 al emulador con credenciales ficticias:
+
+   ```bash
+   export AWS_ENDPOINT_URL=http://localhost:4566 AWS_DEFAULT_REGION=us-east-1
+   export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
+   aws s3 ls s3://plataforma-landing/landing/
+   ```
+
+Para volver al disco local, ejecuta `iniciar.bat` (apaga el emulador y recrea la API sin las variables de AWS)
+o levanta los servicios sin ese archivo (`docker compose --profile aws stop localstack && docker compose up -d db api`).
+Para detener todo en modo aws: `docker compose --profile aws down`. Las fuentes cuyo archivo quedó en
+`s3://` solo se pueden actualizar con el emulador encendido; `iniciar.bat` en modo local avisa si hay alguna.
+
+Notas sobre LocalStack: el plan gratuito (Hobby) es para uso no comercial, incluye S3, Secrets Manager y SSM
+y **no** incluye RDS ni ECS (la base de datos sigue siendo el PostgreSQL del compose); el emulador no guarda
+nada al reiniciarse, y el contenedor no monta el socket de Docker (solo hace falta para servicios como
+Lambda). Las pruebas automáticas **no** necesitan LocalStack ni token: usan un S3 simulado en memoria (`moto`).
+
+Qué sigue siendo local: la configuración de cada fuente (`sources/*.yml`) y el estado del asistente de carga
+(`data/landing/.pendientes`). Hasta que eso también se mueva, un contenedor sin disco persistente pierde las
+fuentes creadas desde la web aunque sus archivos y sus datos ya publicados sigan a salvo.
+
+### Informe del costo de la prueba
+
+El emulador no factura nada, pero sí se puede medir lo que hizo la prueba y estimar cuánto costaría en AWS
+real. Con el emulador encendido (`iniciar.bat aws`) y después de subir archivos desde la web:
+
+```bash
+python analisis/informe_costo_aws.py --abrir
+```
+
+Genera `analisis/informes/costo_s3.html`, un dashboard de un solo archivo (sin conexión; Git lo ignora).
+Mide los objetos del bucket, las solicitudes que quedaron en el log de LocalStack (por operación y en el
+tiempo) y la memoria de los contenedores, y las valora con las tarifas públicas de S3 de Virginia y São Paulo.
+Incluye una proyección mensual con campos editables (fuentes, MB por archivo, actualizaciones al mes y si la
+API corre fuera de AWS, como en Render, caso en el que se cobra transferencia de salida). Las tarifas están
+en el script (`TARIFAS`, descargadas el 2026-11-17); no incluye la base de datos ni el servidor, que pesan
+mucho más que S3. Opciones: `--desde 2026-11-17T03:00` (solo las solicitudes desde esa hora local),
+`--logs archivo` (leerlas de un log guardado) y `--fuentes`, `--mb`, `--actualizaciones`, `--en-aws`
+(otro escenario). El log del emulador se pierde si el contenedor se recrea.
+
 ## Configuración
 
 Toda la configuración va en `.env`, que no se sube al repositorio. La plantilla
@@ -114,6 +198,8 @@ es [`.env.example`](.env.example).
 | `PLATAFORMA_API_KEYS` | Claves de lectura (API y web), separadas por coma. Vacío = abierta (solo desarrollo) |
 | `PLATAFORMA_ADMIN_KEYS` | Claves que además permiten cargar, actualizar y eliminar datos desde la web |
 | `PLATAFORMA_MAX_SUBIDA_MB` | Tamaño máximo de un archivo subido (200 MB por defecto) |
+| `PLATAFORMA_LANDING_BUCKET` | Bucket de S3 donde se guardan los archivos de las fuentes. Vacío = disco local (`data/landing`) |
+| `PLATAFORMA_LANDING_PREFIX` | Carpeta dentro del bucket (`landing` por defecto) |
 | `PLATAFORMA_CALIDAD_MAX_FILAS` | Filas que lee la evaluación de calidad MinTIC; por encima usa una muestra aleatoria (200.000 por defecto) |
 | `PLATAFORMA_PERMITIR_REDES_PRIVADAS` | `true` permite conectar desde la web APIs en redes privadas (p. ej. internas de la universidad). Por defecto solo APIs públicas |
 | `PLATAFORMA_CORS_ORIGINS` | Sitios web autorizados a llamar la API desde el navegador |
@@ -135,6 +221,7 @@ En <http://localhost:8000> hay una interfaz para quienes no programan:
 | --- | --- |
 | **Catálogo** | Buscar datasets por tema, columna o fuente (sin importar tildes), con su tamaño, fecha de actualización y estado de calidad |
 | **Ficha del dataset** | Seis pestañas: **Vista previa** (las columnas elegidas al cargar, con filtros), **Columnas** (perfil estadístico e histograma de cada una), **Calidad** (evaluación según MinTIC antes y después de la limpieza, historial de cargas y reglas del contrato), **Indicadores** (KPI sugeridos con su SQL), **Bitácora** (notas sobre los datos y su tratamiento) y **Cómo usarlo** (código para R, Python y SQL) |
+| **Editar dataset** | Quitar o volver a incluir columnas, renombrarlas y describirlas; agregar registros (otro archivo, más registros de una API o filas escritas a mano) y agregar columnas desde otro archivo. Solo administradores: botón en la ficha y en Salud |
 | **Explorar** | Filtrar, ordenar y paginar cualquier tabla, y descargar exactamente esas filas en CSV (o CSV para Excel, con `;` y decimales con coma) |
 | **Salud** | Estado de cada fuente: última carga, historial reciente, reglas incumplidas y la salud de sus datos agrupada por tipo (numéricos, texto, fechas, sí/no), con botones para **actualizar**, **reemplazar el archivo** o **eliminar** la fuente |
 | **Cargar datos** | Subir un archivo (CSV, Excel, JSON o Parquet) o conectar una API, revisar la vista previa y los tipos detectados, elegir la llave, las columnas obligatorias y las que se muestran en la vista previa, describir las columnas, llenar los metadatos de datos abiertos (opcional) y publicar |
@@ -149,6 +236,31 @@ en `data/landing/`, ejecuta la carga en segundo plano y publica
 `estandarizado.<nombre>`. En los CSV detecta sola el separador, la codificación y
 la coma decimal, y los nombres de columna se limpian (`Largo del sépalo (cm)` →
 `largo_del_sepalo_cm`) guardando el original como descripción.
+
+**Editar un dataset ya cargado** (botón *Editar dataset*, solo administradores). Nada de lo que se
+edita borra el dato original, que sigue guardado en `origen`:
+
+- **Columnas.** Se desmarca una para quitarla del dataset y se vuelve a marcar para recuperarla, en su
+  posición original. La llave no se puede quitar. También se puede cambiar el nombre con que se publica cada
+  columna y su descripción (quien ya use el dataset en R, Python o SQL deberá actualizar los nombres que
+  cambie). Si la evaluación de MinTIC detectó datos personales, esas columnas salen marcadas para quitarlas.
+  Al guardar, el dataset se publica de nuevo sin recargar nada.
+- **Agregar registros desde otro archivo** (CSV, Excel, JSON o Parquet con los mismos encabezados). Con
+  llave, las filas nuevas se agregan y las que ya existen se actualizan; sin llave, todas se agregan (subir
+  dos veces el mismo archivo las repite). El archivo puede traer columnas en otro orden, de menos o de más.
+- **Escribir filas a mano**, con un formulario que valida cada columna según su tipo (números con coma
+  decimal, fechas, Sí/No).
+- **Traer más registros de una API:** sube el máximo por carga (`max_records`) y vuelve a cargar.
+- **Agregar columnas desde otro archivo.** Solo en datasets con llave: el archivo trae la llave y columnas
+  nuevas, y cada dato se une a la fila con la misma llave. No puede traer columnas que ya existen (para no
+  pisar datos) y se ignoran las filas sin coincidencia; si ninguna coincide, no se agrega nada.
+
+*Actualizar ahora* vuelve a leer la fuente: lo agregado sin llave se conserva, y las filas con llave que
+comparten la fuente y lo agregado vuelven al valor de la fuente. *Reemplazar archivo* cambia solo el archivo
+base. El historial de cargas indica qué trajo cada una (la fuente, registros agregados o columnas agregadas)
+y la bitácora anota cada cambio. Las columnas de un dataset que construye un modelo de dbt se editan allí.
+Editar columnas reescribe `sources/<nombre>.yml` (se conserva el encabezado, pero se pierden los comentarios
+del cuerpo del archivo).
 
 **Vista previa, indicadores y bitácora.** La vista previa de la ficha muestra solo las
 columnas que se marcaron al cargar (si no se marcó ninguna, la llave y las obligatorias)
@@ -292,6 +404,7 @@ La referencia comentada completa está en [`sources/_plantilla.yml`](sources/_pl
 | `primary_key` | no | Llave natural; dbt la usa para quedarse con la versión vigente |
 | `contract` | no | Columnas obligatorias, reglas de calidad y política ante cambios de esquema |
 | `metadata` | no | Metadatos de datos abiertos (DCAT): `publisher`, `contact_email`, `category`, `update_frequency`, `coverage`, `license` y `column_descriptions` |
+| `exclude_columns`, `column_names` | no | Columnas que no se publican (el dato original se conserva) y nombre con que se publica cada una. Los edita la web |
 | `preview_columns` | no | Columnas que muestra la vista previa. Vacío: la llave y las obligatorias, o todas |
 | `tags`, `owner`, `schedule`, `enabled`, `max_records` | no | Metadatos y límites operativos |
 
@@ -337,6 +450,9 @@ automática no la toca.
 6. Publica `estandarizado.<fuente>`: tipos corregidos, nombres de columna limpios,
    sin duplicados por llave y solo con cargas aprobadas. Sin llave ni campo
    incremental, cada carga es una foto completa y se publica solo la última.
+   Una carga tiene un tipo (`meta.runs.kind`): `carga` (la fuente), `agregado` (más registros) o
+   `complemento` (columnas nuevas unidas por la llave). En `estandarizado`, lo agregado se suma y los
+   complementos se unen a cada fila por la llave.
 7. Repite la evaluación de calidad MinTIC sobre la tabla publicada (`meta.calidad_mintic`),
    calcula el comparativo antes/después y anota el cargue en la bitácora (`meta.bitacora`).
    Si el paso 6 o el 7 fallan, la carga ya quedó guardada y el error se registra.
@@ -385,7 +501,7 @@ Para agregar una regla, escribe una función `(df, metadatos) -> list[Hallazgo]`
 │   └── ejemplo_archivo.yml     # ejemplo de fuente tipo archivo (deshabilitada)
 ├── src/plataforma/
 │   ├── registry/               # modelo pydantic del YAML + cargador con ${VARIABLES}
-│   ├── ingestion/              # extractores REST y archivo, motor genérico
+│   ├── ingestion/              # extractores REST y archivo, motor genérico, lectura de archivos subidos
 │   ├── quality/                # inferencia de tipos, perfilado y contratos
 │   │   └── mintic/             # motor de calidad MinTIC: reglas, puntaje y comparativo
 │   ├── storage/                # DDL del catálogo, escritura en meta.* y origen.*
@@ -393,8 +509,10 @@ Para agregar una regla, escribe una función `(df, metadatos) -> list[Hallazgo]`
 │   ├── web/                    # plataforma web: páginas, carga de datos (carga.py), cargas en
 │   │                           # segundo plano (tareas.py), plantillas, estilos, HTMX y fuentes
 │   ├── publicacion.py          # publicación automática de estandarizado.<fuente> (la limpieza)
+│   ├── edicion.py              # reglas de edición de un dataset: columnas, registros y filas a mano
 │   ├── indicadores.py          # sugerencias de KPI según el esquema y el tema
 │   ├── consultas.py            # lectura, filtros y CSV compartidos por API, web y MCP
+│   ├── almacen.py              # archivos de las fuentes en disco local o en S3
 │   ├── seguridad.py            # bloqueo de APIs internas (SSRF) y límite de intentos de clave
 │   ├── mcp_server.py           # servidor MCP de solo lectura para asistentes de IA
 │   └── cli.py                  # comando `plataforma`
@@ -431,7 +549,8 @@ PLATAFORMA_TEST_DATABASE_URL=postgresql+psycopg://plataforma:plataforma@localhos
 docker compose exec db dropdb -U plataforma plataforma_test
 ```
 
-Las pruebas unitarias cubren el motor de calidad MinTIC (`tests/test_mintic.py`: un caso
+Las pruebas unitarias cubren la edición de datasets (`tests/test_edicion.py`: validaciones de columnas,
+archivos y filas escritas a mano), el motor de calidad MinTIC (`tests/test_mintic.py`: un caso
 por error frecuente, puntaje, nivel y comparativo), las sugerencias de indicadores
 (`tests/test_indicadores.py`), la seguridad (`tests/test_seguridad.py`: APIs internas
 bloqueadas y límite de intentos), la selección de columnas y los formatos de la web.
@@ -446,7 +565,9 @@ comprueba que la publicación automática excluya las cargas en cuarentena y
 respete las tablas que construye dbt. Sobre ese mismo dataset verifica la vista
 previa filtrada y con solo las columnas elegidas, la salud por tipo de dato, los
 reportes de calidad MinTIC con su comparativo, los indicadores sugeridos y la
-bitácora (agregar, editar, permisos y la nota automática de cada cargue).
+bitácora (agregar, editar, permisos y la nota automática de cada cargue). Otra prueba edita un
+dataset de punta a punta: quita, renombra y vuelve a incluir columnas, agrega registros por archivo y a mano,
+agrega columnas unidas por la llave y comprueba que releer la fuente conserve lo agregado.
 
 ## Hoja de ruta
 
@@ -455,6 +576,8 @@ bitácora (agregar, editar, permisos y la nota automática de cada cargue).
   hoy el motor de calidad los reporta (ERR019) pero la publicación no los convierte.
 - Limpieza más completa en la publicación (recortar espacios, estandarizar rellenos como
   «N/A» y valores vacíos), para que el comparativo antes/después de MinTIC mida más mejoras.
+- Editar el valor de una celda o borrar filas de un dataset (hoy una fila existente se corrige subiendo
+  su llave con el dato nuevo), deshacer un lote de registros agregados y agregar columnas calculadas.
 - Detección de datos personales por contenido y no solo por patrones y nombres de columna,
   y anonimización guiada con las directrices del DANE. Hoy solo se advierte.
 - Autores de la bitácora ligados a cuentas de usuario, en lugar de un nombre escrito a mano.

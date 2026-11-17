@@ -26,7 +26,7 @@
     </div>
   </div>
 
-  <div class="tabla-scroll">
+  <div class="tabla-scroll" role="region" tabindex="0" aria-label="Puntaje de cada criterio de calidad">
     <table class="criterios">
       <thead><tr><th scope="col">Criterio (ISO/IEC 25012)</th>{% if comp %}<th scope="col">Antes</th>{% endif %}<th scope="col">{{ "Después" if comp else "Puntaje" }}</th><th scope="col">De 0 a 10</th>{% if comp %}<th scope="col">Cambio</th>{% endif %}</tr></thead>
       <tbody>
@@ -47,7 +47,7 @@
   </div>
 
   {% macro tabla_hallazgos(lista) %}
-  <div class="tabla-scroll">
+  <div class="tabla-scroll" role="region" tabindex="0" aria-label="Hallazgos de calidad">
     <table class="hallazgos">
       <thead><tr><th scope="col">Código</th><th scope="col">Severidad</th><th scope="col">Dónde</th><th scope="col">Qué se encontró</th><th scope="col">Recomendación de MinTIC</th></tr></thead>
       <tbody>

@@ -64,6 +64,7 @@
         {% if s.ultimo_estado in ("success", "success_with_warnings") %}
         <a class="btn chico" href="/datos/estandarizado/{{ s.name }}">Ver dataset</a>
         {% endif %}
+        <a class="btn chico" href="/fuentes/{{ s.name }}/editar">Editar</a>
         <a class="btn chico peligro-suave" href="/fuentes/{{ s.name }}/eliminar">Eliminar</a>
       </div>
       {% endif %}
@@ -80,7 +81,7 @@
               · {{ g.vacios_promedio | pct }} de vacíos en promedio
               · {{ g.con_vacios }} con vacíos</span>
           </header>
-          <div class="tabla-scroll">
+          <div class="tabla-scroll" role="region" tabindex="0" aria-label="Columnas de tipo {{ g.tipo }}">
             <table>
               <thead><tr>
                 <th scope="col">Columna</th><th scope="col">Completitud</th><th scope="col">Vacíos</th>

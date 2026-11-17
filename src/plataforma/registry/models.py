@@ -60,7 +60,7 @@ class RestConnection(_Strict):
 
 
 class FileConnection(_Strict):
-    path: str = Field(description="Ruta local o URL http(s) del archivo")
+    path: str = Field(description="Ruta local, URL http(s) o dirección s3://bucket/ruta del archivo")
     format: Literal["csv", "parquet", "json", "xlsx"]
     options: dict[str, Any] = Field(default_factory=dict, description="kwargs para pandas.read_*")
 
@@ -170,6 +170,13 @@ class SourceSpec(_Strict):
     primary_key: list[str] = Field(default_factory=list)
     contract: Contract = Field(default_factory=Contract)
     metadata: Metadata = Field(default_factory=Metadata)
+    exclude_columns: list[str] = Field(
+        default_factory=list,
+        description="Columnas (nombre en la fuente) que NO se publican en estandarizado. El dato original "
+                    "se conserva en origen, así que se pueden volver a incluir.")
+    column_names: dict[str, str] = Field(
+        default_factory=dict,
+        description="Nombre con que se publica una columna cuando no es el que sale de limpiar el original")
     preview_columns: list[str] = Field(
         default_factory=list,
         description="Columnas (nombre en la fuente) que muestra la vista previa. Vacío: llave y obligatorias, "

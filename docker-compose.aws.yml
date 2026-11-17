@@ -1,0 +1,22 @@
+# Prueba el servicio contra el emulador de AWS: los archivos subidos desde la web viven en S3 (LocalStack)
+# en lugar de en data/landing. Se suma al compose principal:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.aws.yml --profile aws up -d --build db api localstack
+#
+# En Windows, "iniciar.bat aws" hace lo mismo y comprueba que exista el token.
+# Necesita el token de LocalStack en .env.localstack (ver README). Para volver al disco local, ejecuta
+# "iniciar.bat" o levanta los servicios sin este archivo: docker compose up -d db api
+x-aws: &aws
+  PLATAFORMA_LANDING_BUCKET: plataforma-landing
+  AWS_ENDPOINT_URL: http://localstack:4566          # dentro de la red de Docker el emulador se llama «localstack»
+  AWS_ACCESS_KEY_ID: test                           # credenciales ficticias: el emulador acepta cualquiera
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_DEFAULT_REGION: us-east-1
+
+services:
+  api:
+    environment: *aws
+    depends_on:
+      localstack: {condition: service_healthy}
+  cli:
+    environment: *aws

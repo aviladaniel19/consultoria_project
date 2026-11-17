@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     http_user_agent: str = "plataforma-datos/0.1"
     # Carpeta donde la plataforma web guarda los archivos que se suben
     landing_dir: Path = Path("data/landing")
+    # Bucket de S3 donde se guardan los archivos de las fuentes al publicarlas. Vacío = disco local
+    # (landing_dir). Funciona con AWS o con un emulador (AWS_ENDPOINT_URL); ver README.
+    landing_bucket: str | None = None
+    landing_prefix: str = "landing"
     max_subida_mb: int = 200
     # Permite conectar desde la web APIs en redes privadas (p. ej. servicios internos de la
     # universidad). Por defecto solo APIs públicas, para que nadie apunte a la red interna.

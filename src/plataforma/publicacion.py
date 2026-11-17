@@ -60,30 +60,76 @@ def _expresion(clave: str, tipo: str) -> sql.Composable:
 
 
 def _seleccion(spec: SourceSpec) -> sql.Composable:
-    """Registros vigentes de la capa de origen, solo de cargas aprobadas."""
+    """Registros vigentes de la capa de origen, solo de cargas aprobadas.
+
+    Hay tres tipos de carga (meta.runs.kind): la fuente ('carga'), registros que se suman
+    ('agregado') y columnas nuevas unidas por la llave ('complemento'). Devuelve siempre
+    las columnas rec, _loaded_at, _id y _run_id.
+    """
     origen = sql.SQL("origen.{}").format(sql.Identifier(spec.origen_table))
     aprobadas = sql.SQL("""
-        SELECT b._record AS rec, b._loaded_at, b._id, b._run_id
+        SELECT b._record AS rec, b._loaded_at, b._id, b._run_id, r.kind
         FROM {origen} b JOIN meta.runs r ON r.run_id = b._run_id
         WHERE r.status IN ('success', 'success_with_warnings')""").format(origen=origen)
+    filas = sql.SQL("SELECT * FROM ({aprobadas}) a WHERE a.kind <> 'complemento'").format(aprobadas=aprobadas)
     if spec.primary_key:
-        # la carga más reciente gana cuando la llave se repite
+        # la carga más reciente gana cuando la llave se repite (también entre la fuente y lo agregado)
         llave = sql.SQL(", ").join(sql.SQL("rec ->> {}").format(sql.Literal(k)) for k in spec.primary_key)
+        base = sql.SQL("""
+            SELECT rec, _loaded_at, _id, _run_id FROM (
+                SELECT f.*, row_number() OVER (PARTITION BY {llave} ORDER BY _loaded_at DESC, _id DESC) AS _rn
+                FROM ({filas}) f
+            ) v WHERE _rn = 1""").format(llave=llave, filas=filas)
+        # columnas que llegaron aparte: se unen a cada fila por la llave, sin pisar las que ya tenía
+        claves_sql = [sql.SQL("rec ->> {}").format(sql.Literal(k)) for k in spec.primary_key]
+        columnas_llave = sql.SQL(", ").join(sql.SQL("{} AS {}").format(c, sql.Identifier(f"_k{i}"))
+                                            for i, c in enumerate(claves_sql))
+        agrupar = sql.SQL(", ").join(sql.SQL(str(i + 1)) for i in range(len(claves_sql)))
+        sin_llave = sql.SQL("ARRAY[{}]::text[]").format(sql.SQL(", ").join(sql.Literal(k) for k in spec.primary_key))
+        union = sql.SQL(" AND ").join(sql.SQL("({} = e.{})").format(c, sql.Identifier(f"_k{i}"))
+                                      for i, c in enumerate(claves_sql))
         return sql.SQL("""
-            SELECT * FROM (
-                SELECT a.*, row_number() OVER (PARTITION BY {llave} ORDER BY _loaded_at DESC, _id DESC) AS _rn
-                FROM ({aprobadas}) a
-            ) v WHERE _rn = 1""").format(llave=llave, aprobadas=aprobadas)
+            WITH base AS ({base}),
+                 extra AS (
+                    SELECT {columnas_llave}, meta.jsonb_merge(rec - {sin_llave} ORDER BY _loaded_at, _id) AS extra
+                    FROM ({aprobadas}) c WHERE c.kind = 'complemento'
+                    GROUP BY {agrupar})
+            SELECT b.rec || coalesce(e.extra, '{{}}'::jsonb) AS rec, b._loaded_at, b._id, b._run_id
+            FROM base b LEFT JOIN extra e ON {union}""").format(
+            base=base, columnas_llave=columnas_llave, sin_llave=sin_llave, aprobadas=aprobadas,
+            agrupar=agrupar, union=union)
     if spec.incremental:
-        return aprobadas                     # cada carga trae solo lo nuevo: se acumulan
-    # sin llave ni cursor, cada carga es una foto completa: vale solo la última aprobada
+        return filas                          # cada carga trae solo lo nuevo: se acumulan
+    # sin llave ni cursor, cada carga de la fuente es una foto completa: vale solo la última aprobada.
+    # Lo agregado después (otro archivo, filas a mano) se suma y no se pierde al volver a leer la fuente.
     return sql.SQL("""
-        SELECT * FROM ({aprobadas}) a
-        WHERE a._run_id = (SELECT run_id FROM meta.runs
+        SELECT rec, _loaded_at, _id, _run_id FROM ({filas}) a
+        WHERE a.kind = 'agregado'
+           OR a._run_id = (SELECT run_id FROM meta.runs
                            WHERE source_name = {fuente} AND status IN ('success', 'success_with_warnings')
-                             AND records_loaded > 0
+                             AND records_loaded > 0 AND kind = 'carga'
                            ORDER BY started_at DESC LIMIT 1)""").format(
-        aprobadas=aprobadas, fuente=sql.Literal(spec.name))
+        filas=filas, fuente=sql.Literal(spec.name))
+
+
+def orden_columnas(conn, tabla: str) -> list[str]:
+    """Orden de las columnas de la fuente (nombres en la fuente), incluidas las que se quitaron del
+    dataset. Así el orden se conserva cuando una carga posterior trae las columnas en otro orden o
+    solo algunas, y una columna que se vuelve a incluir regresa a su lugar."""
+    fila = conn.execute(text("SELECT orden, columnas FROM meta.construcciones WHERE tabla = :t"),
+                        {"t": tabla}).first()
+    if fila is None:
+        return []
+    if fila.orden:
+        return list(fila.orden)
+    if not fila.columnas:                 # datasets publicados antes de guardar el orden: se deduce de la tabla
+        return []
+    esquema, _, nombre = tabla.partition(".")
+    publicadas = [r[0] for r in conn.execute(text(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = :s AND table_name = :n "
+        "ORDER BY ordinal_position"), {"s": esquema, "n": nombre})]
+    inversa = {v: k for k, v in fila.columnas.items()}
+    return [inversa[c] for c in publicadas if c in inversa]
 
 
 def publicar(engine: Engine, spec: SourceSpec, orden: Sequence[str] = ()) -> Publicacion | None:
@@ -100,10 +146,15 @@ def publicar(engine: Engine, spec: SourceSpec, orden: Sequence[str] = ()) -> Pub
         if esquema is None:
             return None
         tipos = esquema[1]
-        claves = [c for c in dict.fromkeys(orden) if c in tipos] + sorted(c for c in tipos if c not in orden)
+        # orden estable: primero el que ya tenía la fuente, luego el de esta carga, luego las demás
+        preferido = list(dict.fromkeys([*orden_columnas(conn, tabla), *orden]))
+        todas = [c for c in preferido if c in tipos] + sorted(c for c in tipos if c not in preferido)
+        claves = [c for c in todas if c not in set(spec.exclude_columns)]
+        if not claves:
+            raise ValueError("no queda ninguna columna para publicar: se quitaron todas")
 
         usados = set(METADATOS)
-        nombres = {c: nombre_columna(c, usados) for c in claves}
+        nombres = {c: nombre_columna(spec.column_names.get(c) or c, usados) for c in claves}
         columnas = [sql.SQL("{} AS {}").format(_expresion(c, tipos[c]), sql.Identifier(nombres[c])) for c in claves]
         columnas += [sql.SQL("_loaded_at AS cargado_en"), sql.SQL("_run_id AS id_carga")]
 
@@ -134,11 +185,12 @@ def publicar(engine: Engine, spec: SourceSpec, orden: Sequence[str] = ()) -> Pub
         cur.execute(sql.SQL("DROP TABLE IF EXISTS {}.{}").format(sql.Identifier(CAPA), destino))
         cur.execute(sql.SQL("ALTER TABLE {}.{} RENAME TO {}").format(sql.Identifier(CAPA), nueva, destino))
         conn.execute(text("""
-            INSERT INTO meta.construcciones (tabla, construida_en, construida_por, filas, columnas)
-            VALUES (:t, now(), 'plataforma', :f, CAST(:c AS jsonb))
+            INSERT INTO meta.construcciones (tabla, construida_en, construida_por, filas, columnas, orden)
+            VALUES (:t, now(), 'plataforma', :f, CAST(:c AS jsonb), CAST(:o AS text[]))
             ON CONFLICT (tabla) DO UPDATE SET construida_en = excluded.construida_en,
-                construida_por = 'plataforma', filas = excluded.filas, columnas = excluded.columnas
-        """), {"t": tabla, "f": filas, "c": json.dumps(nombres, ensure_ascii=False)})
+                construida_por = 'plataforma', filas = excluded.filas, columnas = excluded.columnas,
+                orden = excluded.orden
+        """), {"t": tabla, "f": filas, "c": json.dumps(nombres, ensure_ascii=False), "o": todas})
     return Publicacion(tabla=tabla, filas=filas, columnas=len(claves), nombres=nombres)
 
 

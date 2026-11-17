@@ -4,6 +4,7 @@
 """
 import json
 import os
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -201,7 +202,9 @@ def test_frontend_y_filtros(engine, monkeypatch):
 
     # catálogo, buscador y filtro por texto sin tildes
     pagina = cli.get("/").text
-    assert "Tabla de demostración" in pagina and "<b>4</b> filas" in pagina
+    assert "Tabla de demostración" in pagina and '<b class="num">4 filas</b>' in pagina
+    # el marco de la página: panel lateral con los datasets recientes y el estado del servicio
+    assert 'class="reciente" href="/datos/analitico/demo"' in pagina and "GET /health" in pagina
     assert "Tabla de demostración" in cli.get("/", params={"q": "demostracion"}, headers=hx).text
     assert "No encontramos" in cli.get("/", params={"q": "zzz"}, headers=hx).text
     assert "/datos/analitico/demo" in cli.get("/buscar", params={"q": "demo"}).text
@@ -432,6 +435,310 @@ def test_carga_desde_la_web(engine, tmp_path, monkeypatch):
                               "(SELECT count(*) FROM meta.bitacora WHERE tabla = 'estandarizado.flores')")).scalar() == 0
     assert not (tmp_path / "sources" / "flores.yml").exists()
     assert not (tmp_path / "landing" / "flores.csv").exists()
+    app.dependency_overrides.clear()
+    get_engine.cache_clear()
+
+
+def test_edicion_de_un_dataset(engine, tmp_path, monkeypatch):
+    """Quitar, renombrar y agregar columnas; agregar registros por archivo y a mano, con y sin llave."""
+    from plataforma.web import rutas, tareas
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "database_url", URL_DB)
+    monkeypatch.setattr(settings, "sources_dir", tmp_path / "sources")
+    monkeypatch.setattr(settings, "landing_dir", tmp_path / "landing")
+    get_engine.cache_clear()
+
+    def override():
+        with engine.connect() as conn:
+            yield conn
+    app.dependency_overrides[rutas.conexion] = override
+    cli = TestClient(app)
+    hx = {"HX-Request": "true"}
+
+    def csv(nombre: str, texto: str) -> Path:
+        ruta = tmp_path / nombre
+        ruta.write_text(texto, encoding="utf-8")
+        return ruta
+
+    def subir(url: str, ruta: Path, **extra):
+        with ruta.open("rb") as fh:
+            return cli.post(url, files={"archivo": (ruta.name, fh)}, follow_redirects=False, **extra)
+
+    def esperar(fuente: str):
+        return tareas.resumen(tareas.esperar(fuente))
+
+    def consulta(sql: str):
+        with engine.connect() as c:
+            return c.execute(text(sql)).all()
+
+    def columnas(tabla: str) -> list[str]:
+        return [r[0] for r in consulta(f"SELECT column_name FROM information_schema.columns "
+                                       f"WHERE table_schema = 'estandarizado' AND table_name = '{tabla}' "
+                                       "ORDER BY ordinal_position")]
+
+    # ------------------------------------------------------------- dataset con llave
+    base = csv("personas.csv", "cedula,nombre,ciudad,edad\n1001,Ana,Tunja,30\n1002,Luis,Duitama,41\n1003,Marta,Sogamoso,25\n")
+    assert subir("/cargar/archivo", base, data={"titulo": "Personas"}).headers["location"] == "/cargar/revisar/personas"
+    cli.post("/cargar/publicar/personas", data={"llave": "cedula", "obligatorias": ["nombre"]}, follow_redirects=False)
+    assert esperar("personas")["filas_publicadas"] == 3
+    assert columnas("personas") == ["cedula", "nombre", "ciudad", "edad", "cargado_en", "id_carga"]
+    pagina = cli.get("/fuentes/personas/editar").text
+    assert "Editar «Personas»" in pagina and "Llave" in pagina and "Agregar columnas desde otro archivo" in pagina
+    assert 'href="/fuentes/personas/editar"' in cli.get("/datos/estandarizado/personas").text      # puerta de entrada
+    assert 'href="/fuentes/personas/editar"' in cli.get("/salud").text
+
+    # --- quitar, renombrar y describir columnas
+    cols = ["cedula", "nombre", "ciudad", "edad"]
+    r = cli.post("/fuentes/personas/columnas", follow_redirects=False, data={
+        "col": cols, "incluir": ["cedula", "nombre", "edad"], "publicada": ["cedula", "Nombre completo", "ciudad", "edad"],
+        "desc": ["", "Nombre de la persona", "", ""]})
+    assert r.status_code == 303 and r.headers["location"].endswith("msg=columnas")
+    assert columnas("personas") == ["cedula", "nombre_completo", "edad", "cargado_en", "id_carga"]
+    assert consulta("SELECT count(*) FROM estandarizado.personas") == [(3,)]
+    assert "Nombre de la persona" in consulta(
+        "SELECT col_description('estandarizado.personas'::regclass, 2)")[0][0]
+    cfg = yaml.safe_load((tmp_path / "sources" / "personas.yml").read_text(encoding="utf-8"))
+    assert cfg["exclude_columns"] == ["ciudad"] and cfg["column_names"] == {"nombre": "Nombre completo"}
+    assert cli.get("/datos/estandarizado/personas/bitacora", headers=hx).text.count("Columnas quitadas del dataset: ciudad") == 1
+    # la llave no se puede quitar y el formulario conserva lo escrito
+    r = cli.post("/fuentes/personas/columnas", data={"col": cols, "incluir": ["nombre"], "publicada": cols, "desc": [""] * 4})
+    assert r.status_code == 400 and "La llave no se puede quitar: cedula" in r.text
+    assert columnas("personas") == ["cedula", "nombre_completo", "edad", "cargado_en", "id_carga"]
+    # volver a incluir la columna recupera su dato original
+    cli.post("/fuentes/personas/columnas", follow_redirects=False, data={
+        "col": cols, "incluir": cols, "publicada": ["cedula", "Nombre completo", "ciudad", "edad"], "desc": [""] * 4})
+    assert columnas("personas") == ["cedula", "nombre_completo", "ciudad", "edad", "cargado_en", "id_carga"]
+    assert consulta("SELECT ciudad FROM estandarizado.personas WHERE cedula = 1001") == [("Tunja",)]
+
+    # --- agregar registros desde otro archivo: las llaves nuevas se suman y las existentes se actualizan
+    mas = csv("mas.csv", "edad,ciudad,nombre,cedula\n42,Duitama,Luis,1002\n33,Paipa,Rosa,1004\n28,Nobsa,Carlos,1005\n")
+    assert subir("/fuentes/personas/registros/archivo", mas).headers["location"] == "/cargar/progreso/personas"
+    t = esperar("personas")
+    assert (t["estado"], t["tipo"], t["cargados"], t["filas_publicadas"]) == ("success", "agregado", 3, 5)
+    assert consulta("SELECT edad FROM estandarizado.personas WHERE cedula = 1002") == [(42,)]
+    assert columnas("personas") == ["cedula", "nombre_completo", "ciudad", "edad", "cargado_en", "id_carga"]   # mismo orden
+    pagina = subir("/fuentes/personas/registros/archivo", csv("mala.csv", "cedula,a,b,c\n1,2,3,4\n"))
+    assert pagina.status_code == 400 and "no parece tener la misma estructura" in pagina.text
+    pagina = subir("/fuentes/personas/registros/archivo", csv("sinllave.csv", "nombre,ciudad,edad\nZoe,Tunja,20\n"))
+    assert pagina.status_code == 400 and "no trae la llave del dataset: cedula" in pagina.text
+    assert not list((tmp_path / "landing" / ".agregados").glob("*"))              # los temporales se limpian
+
+    # --- agregar una fila escrita a mano
+    formulario = cli.get("/fuentes/personas/filas").text
+    assert 'name="v__cedula"' in formulario and "Llave" in formulario and 'name="v__ciudad"' in formulario
+    r = cli.post("/fuentes/personas/filas", data={"v__cedula": "1006", "v__nombre": "Pedro", "v__edad": "abc"})
+    assert r.status_code == 400 and "«edad» debe ser un número" in r.text and 'value="Pedro"' in r.text
+    r = cli.post("/fuentes/personas/filas", follow_redirects=False,
+                 data={"v__cedula": "1006", "v__nombre": "Pedro", "v__ciudad": "Tunja", "v__edad": "37"})
+    assert r.headers["location"] == "/cargar/progreso/personas"
+    assert esperar("personas")["filas_publicadas"] == 6
+    assert consulta("SELECT nombre_completo, edad FROM estandarizado.personas WHERE cedula = 1006") == [("Pedro", 37)]
+    assert "Agregar otra fila" in cli.get("/cargar/progreso/personas").text
+
+    # --- agregar columnas desde otro archivo, unidas por la llave
+    extra = csv("extra.csv", "cedula,salario,cargo\n1001,1500000,Docente\n1002,2100000.5,Rector\n9999,1,Nadie\n")
+    assert subir("/fuentes/personas/complementar", extra).headers["location"] == "/cargar/progreso/personas"
+    t = esperar("personas")
+    assert (t["estado"], t["tipo"], t["columnas_nuevas"], t["filas_publicadas"]) == (
+        "success", "complemento", ["cargo", "salario"], 6)
+    assert columnas("personas") == ["cedula", "nombre_completo", "ciudad", "edad", "salario", "cargo", "cargado_en", "id_carga"]
+    assert consulta("SELECT salario, cargo FROM estandarizado.personas WHERE cedula = 1002") == [(Decimal("2100000.5"), "Rector")]
+    assert consulta("SELECT salario FROM estandarizado.personas WHERE cedula = 1003") == [(None,)]
+    assert consulta("SELECT count(*) FROM estandarizado.personas WHERE cedula = 9999") == [(0,)]   # sin fila, se ignora
+    assert "2 de las 3 llaves del archivo coinciden" in cli.get("/datos/estandarizado/personas/bitacora", headers=hx).text
+    pagina = subir("/fuentes/personas/complementar", csv("choque.csv", "cedula,ciudad,otra\n1001,X,1\n"))
+    assert pagina.status_code == 400 and "Estas columnas ya existen en el dataset: ciudad" in pagina.text
+    assert subir("/fuentes/personas/complementar", csv("nadie.csv", "cedula,hobby\n7777,Ajedrez\n")).status_code == 303
+    t = esperar("personas")
+    assert "Ninguna fila del archivo coincide con la llave" in t["error"]
+    assert "hobby" not in columnas("personas")
+    # se puede volver a quitar una columna agregada
+    todas = ["cedula", "nombre", "ciudad", "edad", "salario", "cargo"]            # nombres en la fuente
+    publicadas = ["cedula", "Nombre completo", "ciudad", "edad", "salario", "cargo"]
+    cli.post("/fuentes/personas/columnas", follow_redirects=False, data={
+        "col": todas, "incluir": [c for c in todas if c != "cargo"], "publicada": publicadas, "desc": [""] * len(todas)})
+    assert "cargo" not in columnas("personas") and "salario" in columnas("personas")
+
+    # --- volver a leer el archivo base conserva lo agregado; la fuente manda sobre las llaves que comparten
+    cli.post("/fuentes/personas/actualizar", follow_redirects=False)
+    assert esperar("personas")["filas_publicadas"] == 6
+    assert consulta("SELECT salario FROM estandarizado.personas WHERE cedula = 1001") == [(Decimal(1500000),)]
+    assert consulta("SELECT edad FROM estandarizado.personas WHERE cedula = 1002") == [(41,)]
+    assert consulta("SELECT kind, count(*) FROM meta.runs WHERE source_name = 'personas' GROUP BY 1 ORDER BY 1") == [
+        ("agregado", 2), ("carga", 2), ("complemento", 1)]       # el complemento sin coincidencias no deja ejecución
+    historial = cli.get("/datos/estandarizado/personas/calidad", headers=hx).text
+    assert "Registros agregados" in historial and "Columnas agregadas" in historial
+
+    # ------------------------------------------------------------ dataset sin llave
+    sub = csv("visitas.csv", "lugar,personas\nA,3\nB,5\nC,2\n")
+    subir("/cargar/archivo", sub, data={"titulo": "Visitas"})
+    cli.post("/cargar/publicar/visitas", data={"llave": ""}, follow_redirects=False)
+    assert esperar("visitas")["filas_publicadas"] == 3
+    assert subir("/fuentes/visitas/registros/archivo", csv("visitas2.csv", "lugar,personas\nD,4\nE,6\n")).status_code == 303
+    assert esperar("visitas")["filas_publicadas"] == 5                              # sin llave: se suman todas
+    cli.post("/fuentes/visitas/actualizar", follow_redirects=False)
+    assert esperar("visitas")["filas_publicadas"] == 5                              # releer la fuente no pierde lo agregado
+    pagina = subir("/fuentes/visitas/complementar", csv("c.csv", "lugar,x\nA,1\n"))
+    assert "necesita una llave" in pagina.text and pagina.status_code == 400
+    assert "carga el dataset de nuevo eligiendo una llave" in cli.get("/fuentes/visitas/editar").text
+
+    # ------------------------------------------------------------------ permisos
+    monkeypatch.setattr(settings, "api_keys", "k-lector")
+    monkeypatch.setattr(settings, "admin_keys", "k-admin")
+    lector, jefe = TestClient(app), TestClient(app)
+    lector.post("/ingresar", data={"clave": "k-lector"})
+    jefe.post("/ingresar", data={"clave": "k-admin"})
+    assert lector.get("/fuentes/personas/editar").status_code == 403
+    assert lector.get("/fuentes/personas/filas").status_code == 403
+    assert lector.post("/fuentes/personas/columnas", data={"col": cols}).status_code == 403
+    assert lector.post("/fuentes/personas/filas", data={"v__cedula": "1"}).status_code == 403
+    assert 'href="/fuentes/personas/editar"' not in lector.get("/datos/estandarizado/personas").text
+    assert jefe.get("/fuentes/personas/editar").status_code == 200
+
+    for nombre in ("personas", "visitas"):
+        assert jefe.post(f"/fuentes/{nombre}/eliminar", follow_redirects=False).status_code == 303
+    app.dependency_overrides.clear()
+    get_engine.cache_clear()
+
+
+@respx.mock
+def test_traer_mas_registros_de_una_api(engine, tmp_path, monkeypatch):
+    """Subir el máximo de registros por carga de una API y volver a cargar."""
+    from plataforma.web import rutas, tareas
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "database_url", URL_DB)
+    monkeypatch.setattr(settings, "sources_dir", tmp_path / "sources")
+    monkeypatch.setattr(settings, "landing_dir", tmp_path / "landing")
+    get_engine.cache_clear()
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "api_demo.yml").write_text("""\
+name: api_demo
+description: API de prueba
+type: rest
+connection:
+  base_url: https://api.test/items
+pagination:
+  type: offset
+  page_size: 2
+max_records: 2
+primary_key: [id]
+""", encoding="utf-8")
+    items = [{"id": str(i), "nombre": f"Item {i}"} for i in range(1, 7)]
+
+    def api(request: httpx.Request) -> httpx.Response:
+        limite, desde = int(request.url.params["limit"]), int(request.url.params["offset"])
+        return httpx.Response(200, json=items[desde:desde + limite])
+    respx.get("https://api.test/items").mock(side_effect=api)
+
+    def override():
+        with engine.connect() as conn:
+            yield conn
+    app.dependency_overrides[rutas.conexion] = override
+    cli = TestClient(app)
+
+    cli.post("/fuentes/api_demo/actualizar", follow_redirects=False)
+    assert tareas.resumen(tareas.esperar("api_demo"))["filas_publicadas"] == 2
+    pagina = cli.get("/fuentes/api_demo/editar").text
+    assert "Traer más registros de la API" in pagina and 'name="tope"' in pagina and 'min="3"' in pagina
+    r = cli.post("/fuentes/api_demo/registros/mas", data={"tope": "2"})
+    assert r.status_code == 400 and "mayor que el actual" in r.text
+    r = cli.post("/fuentes/api_demo/registros/mas", data={"tope": "5"}, follow_redirects=False)
+    assert r.headers["location"] == "/cargar/progreso/api_demo"
+    t = tareas.resumen(tareas.esperar("api_demo"))
+    assert (t["estado"], t["tipo"], t["filas_publicadas"]) == ("success", "carga", 5)          # las 2 que ya había + 3
+    assert yaml.safe_load((tmp_path / "sources" / "api_demo.yml").read_text(encoding="utf-8"))["max_records"] == 5
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM estandarizado.api_demo")).scalar() == 5
+
+    assert cli.post("/fuentes/api_demo/eliminar", follow_redirects=False).status_code == 303
+    app.dependency_overrides.clear()
+    get_engine.cache_clear()
+
+
+def test_archivos_de_las_fuentes_en_s3(engine, s3, tmp_path, monkeypatch):
+    """Con un bucket configurado, el archivo vive en S3: publicar, releer, reemplazar y eliminar."""
+    from plataforma.web import rutas, tareas
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "database_url", URL_DB)
+    monkeypatch.setattr(settings, "sources_dir", tmp_path / "sources")
+    monkeypatch.setattr(settings, "landing_dir", tmp_path / "landing")
+    get_engine.cache_clear()
+
+    def override():
+        with engine.connect() as conn:
+            yield conn
+    app.dependency_overrides[rutas.conexion] = override
+    cli = TestClient(app)
+    ejemplo = Path(__file__).resolve().parents[1] / "ejemplos" / "iris_excel_colombia.csv"
+    uri = "s3://plataforma-test/landing/flores_s3.csv"
+
+    def objeto(bucket="plataforma-test", clave="landing/flores_s3.csv"):
+        return s3.get_object(Bucket=bucket, Key=clave)["Body"].read()
+
+    def existe(bucket="plataforma-test", clave="landing/flores_s3.csv"):
+        return clave in [o["Key"] for o in s3.list_objects_v2(Bucket=bucket).get("Contents", [])]
+
+    def subir(url, ruta, **extra):
+        with ruta.open("rb") as fh:
+            return cli.post(url, files={"archivo": (ruta.name, fh)}, follow_redirects=False, **extra)
+
+    # --- publicar: el archivo se sube a S3 y la copia local del asistente se borra
+    subir("/cargar/archivo", ejemplo, data={"titulo": "Flores s3"})
+    assert (tmp_path / "landing" / "flores_s3.csv").exists() and not existe()          # todavía es solo local
+    r = cli.post("/cargar/publicar/flores_s3", data={"llave": ""}, follow_redirects=False)
+    assert r.headers["location"] == "/cargar/progreso/flores_s3"
+    t = tareas.resumen(tareas.esperar("flores_s3"))
+    assert (t["estado"], t["cargados"], t["filas_publicadas"]) == ("success", 150, 150)     # la ingesta leyó de S3
+    assert objeto() == ejemplo.read_bytes() and not (tmp_path / "landing" / "flores_s3.csv").exists()
+    cfg = yaml.safe_load((tmp_path / "sources" / "flores_s3.yml").read_text(encoding="utf-8"))
+    assert cfg["connection"]["path"] == uri and cfg["connection"]["options"]["sep"] == ";"
+
+    # --- actualizar vuelve a leer el archivo desde S3
+    cli.post("/fuentes/flores_s3/actualizar", follow_redirects=False)
+    assert tareas.resumen(tareas.esperar("flores_s3"))["filas_publicadas"] == 150
+
+    # --- reemplazar: sube el nuevo; si es muy grande, o de otro formato, el anterior queda intacto
+    nuevo = tmp_path / "otro.csv"
+    nuevo.write_bytes(ejemplo.read_bytes().replace(b"setosa", b"SETOSA"))
+    assert subir("/fuentes/flores_s3/archivo", nuevo).status_code == 303
+    assert tareas.resumen(tareas.esperar("flores_s3"))["filas_publicadas"] == 150
+    assert objeto() == nuevo.read_bytes()
+    original = objeto()
+    monkeypatch.setattr(settings, "max_subida_mb", 0)
+    assert subir("/fuentes/flores_s3/archivo", ejemplo).status_code == 413 and objeto() == original
+    monkeypatch.setattr(settings, "max_subida_mb", 200)
+    xlsx = tmp_path / "datos.xlsx"
+    xlsx.write_bytes(b"x")
+    assert subir("/fuentes/flores_s3/archivo", xlsx).status_code == 400 and objeto() == original
+    assert not list((tmp_path / "landing" / ".subidas").glob("*"))                      # sin temporales
+
+    # --- un bucket que no existe: se explica y no queda configuración a medias
+    monkeypatch.setattr(settings, "landing_bucket", "no-existe")
+    subir("/cargar/archivo", ejemplo, data={"titulo": "Sin bucket"})
+    r = cli.post("/cargar/publicar/sin_bucket", data={"llave": ""})
+    assert r.status_code == 400 and "bucket «no-existe» no existe" in r.text
+    assert not (tmp_path / "sources" / "sin_bucket.yml").exists()
+    assert (tmp_path / "landing" / "sin_bucket.csv").exists()                           # el asistente puede reintentar
+    cli.get("/cargar/cancelar/sin_bucket")
+    monkeypatch.setattr(settings, "landing_bucket", "plataforma-test")
+
+    # --- una fuente escrita a mano que apunta a otro bucket: se puede leer, pero la web no la toca
+    s3.put_object(Bucket="otro-bucket", Key="datos/ajeno.csv", Body=ejemplo.read_bytes())
+    (tmp_path / "sources" / "ajena.yml").write_text(
+        "name: ajena\ndescription: x\ntype: file\nconnection:\n  path: s3://otro-bucket/datos/ajeno.csv\n"
+        "  format: csv\n  options: {sep: ';', decimal: ',', encoding: latin-1}\n", encoding="utf-8")
+    cli.post("/fuentes/ajena/actualizar", follow_redirects=False)
+    assert tareas.resumen(tareas.esperar("ajena"))["filas_publicadas"] == 150
+    assert subir("/fuentes/ajena/archivo", ejemplo).status_code == 400
+    assert cli.post("/fuentes/ajena/eliminar", follow_redirects=False).status_code == 303
+    assert existe("otro-bucket", "datos/ajeno.csv")                                     # no era de la plataforma
+
+    # --- eliminar la fuente borra su archivo de S3
+    assert cli.post("/fuentes/flores_s3/eliminar", follow_redirects=False).status_code == 303
+    assert not existe() and not (tmp_path / "sources" / "flores_s3.yml").exists()
     app.dependency_overrides.clear()
     get_engine.cache_clear()
 

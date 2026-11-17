@@ -15,6 +15,9 @@ if [ "$(id -u)" = "0" ]; then
         fi
     done
     mkdir -p /app/data/landing && chown plataforma:plataforma /app/data /app/data/landing 2>/dev/null || true
+    # setpriv cambia de usuario pero no el entorno: sin esto HOME sigue siendo /root y herramientas como
+    # dbt fallan con "Permission denied: /root/.dbt" al intentar leer su configuración.
+    export HOME=/home/plataforma USER=plataforma LOGNAME=plataforma
     exec setpriv --reuid=plataforma --regid=plataforma --init-groups "$@"
 fi
 

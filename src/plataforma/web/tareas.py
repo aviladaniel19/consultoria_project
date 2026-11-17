@@ -8,13 +8,19 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import Engine
+
 from ..config import get_settings
-from ..ingestion.engine import RunResult, run_source
+from ..ingestion.engine import IngestionError, RunResult, run_source
 from ..registry.loader import RegistryError, load_file
+from ..registry.models import SourceSpec
 from ..storage.db import bootstrap, get_engine
+
+Trabajo = Callable[[Engine, SourceSpec], RunResult]
 
 log = logging.getLogger(__name__)
 
@@ -40,13 +46,13 @@ _tareas: dict[str, Tarea] = {}
 _candado = threading.Lock()
 
 
-def _ejecutar(tarea: Tarea) -> None:
+def _ejecutar(tarea: Tarea, trabajo: Trabajo | None) -> None:
     try:
         spec = load_file(get_settings().sources_dir / f"{tarea.fuente}.yml")
         engine = get_engine()
         bootstrap(engine)
-        tarea.resultado = run_source(engine, spec)
-    except RegistryError as e:
+        tarea.resultado = (trabajo or run_source)(engine, spec)
+    except (RegistryError, IngestionError) as e:     # errores que el usuario puede corregir: sin traceback
         tarea.error = str(e)
     except Exception as e:  # noqa: BLE001 — se muestra en la página de progreso
         log.exception("falló la carga de %s", tarea.fuente)
@@ -55,14 +61,15 @@ def _ejecutar(tarea: Tarea) -> None:
         tarea.fin = time.time()
 
 
-def lanzar(fuente: str) -> bool:
-    """Inicia la carga en segundo plano. Devuelve False si ya hay una en curso para esa fuente."""
+def lanzar(fuente: str, trabajo: Trabajo | None = None) -> bool:
+    """Inicia la carga en segundo plano. Devuelve False si ya hay una en curso para esa fuente.
+    Sin `trabajo`, vuelve a leer la fuente; con uno, ejecuta ese (agregar registros o columnas)."""
     with _candado:
         actual = _tareas.get(fuente)
         if actual and actual.activa:
             return False
         tarea = _tareas[fuente] = Tarea(fuente)
-    threading.Thread(target=_ejecutar, args=(tarea,), name=f"carga-{fuente}", daemon=True).start()
+    threading.Thread(target=_ejecutar, args=(tarea, trabajo), name=f"carga-{fuente}", daemon=True).start()
     return True
 
 
@@ -85,7 +92,8 @@ def esperar(fuente: str, segundos: float = 60) -> Tarea | None:
 def resumen(t: Tarea) -> dict[str, Any]:
     r = t.resultado
     return {"fuente": t.fuente, "activa": t.activa, "segundos": t.segundos, "error": t.error or (r.error if r else None),
-            "estado": r.status if r else None, "cargados": r.loaded if r else None,
+            "estado": r.status if r else None, "tipo": r.kind if r else "carga",
+            "columnas_nuevas": (r.schema_changes.get("added", []) if r else []), "cargados": r.loaded if r else None,
             "extraidos": r.extracted if r else None, "publicada": r.published if r else None,
             "filas_publicadas": r.published_rows if r else None,
             "error_publicacion": r.publish_error if r else None,

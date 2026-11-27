@@ -64,3 +64,24 @@ contract:
   - column: ciudad
     rule: not_null
     severity: warn
+owner: Facultad de Estadística
+governance:
+  steward: Equipo plataforma-datos
+  purpose: Docencia e investigación de la Facultad de Estadística
+  classification: clasificada
+  columns:
+    numero_de_identificacion:
+      classification: personal
+      treatment: seudonimizar
+    numero_de_identificacion_1:
+      classification: personal
+      treatment: seudonimizar
+exclude_columns:
+- abogado_legalizadora
+- abogado_preliminar
+- analista_legalizacion_asignado
+- analista_seguimiento_asignado
+- front_constructora
+- front_interno
+- front_regional
+- nombre_usuario

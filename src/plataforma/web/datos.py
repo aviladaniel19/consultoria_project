@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import math
 import unicodedata
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Connection, text
 
-from .. import consultas, indicadores
+from .. import consultas, gobernanza, indicadores, privacidad
+from ..config import get_settings
 from ..publicacion import METADATOS, nombre_columna
 from ..quality.mintic import servicio as calidad_mintic
+from ..registry.models import CLASIFICACIONES, NATURALEZAS, TRATAMIENTOS, SourceSpec
 from ..storage.db import quote_ident
 
 NUMERICOS = {"smallint", "integer", "bigint", "numeric", "real", "double precision"}
@@ -286,20 +289,99 @@ def perfiles_por_tipo(conn: Connection, fuente: str) -> list[dict[str, Any]]:
         ORDER BY null_rate DESC, column_name
     """), {"f": fuente}).mappings().all()
     grupos: dict[str, list[dict[str, Any]]] = {g: [] for g in [*GRUPOS_TIPO.values(), "Otros"]}
-    for r in filas:
-        grupos[GRUPOS_TIPO.get(r["inferred_type"], "Otros")].append(dict(r))
+    for r in privacidad.perfiles_visibles(conn, fuente, filas):
+        grupos[GRUPOS_TIPO.get(r["inferred_type"], "Otros")].append(r)
     return [{"tipo": tipo, "columnas": cols, "vacios_promedio": sum(c["null_rate"] for c in cols) / len(cols),
              "con_vacios": sum(1 for c in cols if c["null_rate"] > 0)}
             for tipo, cols in grupos.items() if cols]
 
 
-def salud(conn: Connection) -> list[dict[str, Any]]:
+def salud(conn: Connection, perfiles: bool = False) -> list[dict[str, Any]]:
     resultado = []
     for nombre, f in _fuentes(conn).items():
         resultado.append({**f, "cargas": cargas(conn, nombre),
                           "incumplidas": [r for r in reglas_ultima_carga(conn, nombre) if not r["passed"]],
-                          "tipos": perfiles_por_tipo(conn, nombre)})
+                          "tipos": perfiles_por_tipo(conn, nombre) if perfiles else []})
     return resultado
+
+
+# ------------------------------------------------------------------------ gobernanza
+def _spec(fuente: dict[str, Any]) -> SourceSpec | None:
+    try:
+        return SourceSpec.model_validate(fuente["spec"])
+    except ValueError:          # un spec guardado con una versión vieja del modelo no detiene la página
+        return None
+
+
+def _nombres_publicados(conn: Connection, fuente: str) -> dict[str, str]:
+    return conn.execute(text("SELECT columnas FROM meta.construcciones WHERE tabla = :t"),
+                        {"t": f"estandarizado.{fuente}"}).scalar() or {}
+
+
+def aristas_linaje() -> set[tuple[str, str]]:
+    return gobernanza.aristas_dbt(gobernanza.leer_manifiesto(get_settings().transform_dir / "target" / "manifest.json"))
+
+
+def gobernanza_ficha(conn: Connection, f: dict[str, Any]) -> dict[str, Any]:
+    """Pestaña Gobernanza: roles, finalidad, clasificación, política por columna, pendientes y linaje."""
+    salida: dict[str, Any] = {"linaje": gobernanza.linaje(f"{f['capa']}.{f['nombre']}",
+                                                          f["fuente"]["name"] if f["fuente"] else None,
+                                                          aristas_linaje()),
+                              "spec": None, "CLASIFICACIONES": CLASIFICACIONES, "NATURALEZAS": NATURALEZAS,
+                              "TRATAMIENTOS": TRATAMIENTOS}
+    if not f["fuente"] or not (spec := _spec(f["fuente"])):
+        return salida
+    nombres = _nombres_publicados(conn, spec.name)
+    detectadas = calidad_mintic.columnas_con_datos_personales(conn, spec.name)
+    origen = {p: o for o, p in nombres.items()}
+    columnas = []
+    for c in f["columnas"]:
+        if c["name"] in METADATOS:
+            continue
+        politica = spec.governance.columns.get(origen.get(c["name"], c["name"]))
+        columnas.append({"nombre": c["name"], "detectada": c["name"] in detectadas,
+                         "naturaleza": politica.classification if politica else None,
+                         "tratamiento": politica.treatment if politica else "publicar"})
+    salida |= {"spec": spec, "columnas": columnas,
+               "aplica": f["duenio"] != "dbt",
+              "revision": gobernanza.revisar(spec, nombres, detectadas, f["fuente"]["ultima_carga"],
+                                              datetime.now(UTC), aplica=f["duenio"] != "dbt")}
+    return salida
+
+
+def tablero_gobernanza(conn: Connection) -> dict[str, Any]:
+    """Página /gobernanza: indicadores de cumplimiento y pendientes de cada fuente."""
+    ahora = datetime.now(UTC)
+    revisiones = []
+    for nombre, fuente in _fuentes(conn).items():
+        if not (spec := _spec(fuente)) or not spec.enabled:     # una fuente retirada no publica nada
+            continue
+        duenio = conn.execute(text("SELECT construida_por FROM meta.construcciones WHERE tabla = :t"),
+                              {"t": f"estandarizado.{nombre}"}).scalar()
+        r = gobernanza.revisar(spec, _nombres_publicados(conn, nombre),
+                               calidad_mintic.columnas_con_datos_personales(conn, nombre), fuente["ultima_carga"], ahora,
+                               aplica=duenio != "dbt")
+        mintic = calidad_mintic.ultimo(conn, nombre) or {}
+        reporte = mintic.get("despues") or mintic.get("antes") or {}
+        revisiones.append({"r": r, "puntaje": reporte.get("score_global"), "nivel": reporte.get("nivel_cumplimiento")})
+    n = len(revisiones) or 1
+
+    def pct(cond) -> float:
+        return sum(1 for x in revisiones if cond(x["r"])) / n
+
+    puntajes = [x["puntaje"] for x in revisiones if x["puntaje"] is not None]
+    indicadores_ = {
+        "fuentes": len(revisiones),
+        "sin_pendientes": sum(1 for x in revisiones if x["r"].ok),
+        "responsable": pct(lambda r: r.con_responsable), "licencia": pct(lambda r: r.con_licencia),
+        "finalidad": pct(lambda r: r.con_finalidad),
+        "expuestas": sum(len(x["r"].personales_expuestas) for x in revisiones),
+        "tratadas": sum(len(x["r"].tratadas) for x in revisiones),
+        "desactualizadas": sum(1 for x in revisiones if x["r"].al_dia is False),
+        "mintic": sum(puntajes) / len(puntajes) if puntajes else None,
+    }
+    revisiones.sort(key=lambda x: (x["r"].ok, -len(x["r"].pendientes), x["r"].fuente))
+    return {"indicadores": indicadores_, "revisiones": revisiones}
 
 
 # -------------------------------------------------------------------------- buscador

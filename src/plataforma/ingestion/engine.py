@@ -28,7 +28,7 @@ import httpx
 import pandas as pd
 from sqlalchemy import Engine
 
-from .. import publicacion
+from .. import privacidad, publicacion
 from ..config import get_settings
 from ..quality.contracts import missing_columns, run_checks
 from ..quality.mintic import servicio as calidad_mintic
@@ -255,7 +255,8 @@ def run_source(engine: Engine, spec: SourceSpec, client: httpx.Client | None = N
             # el contrato describe filas completas: un complemento solo trae columnas nuevas
             checks = [] if kind == "complemento" else run_checks(df, spec.contract)
             catalog.save_quality(conn, run_id, spec.name, (c.as_row() for c in checks))
-            catalog.save_profiles(conn, run_id, spec.name, (p.as_row() for p in profile(df, batch_schema)))
+            perfiles = profile(df, batch_schema, solo_conteos=privacidad.protegidas_al_cargar(spec, df))
+            catalog.save_profiles(conn, run_id, spec.name, (p.as_row() for p in perfiles))
 
             if kind == "carga":       # el diagnóstico base describe la fuente completa, no un lote parcial
                 calidad_antes = calidad_mintic.evaluar_antes(conn, run_id, spec, df)

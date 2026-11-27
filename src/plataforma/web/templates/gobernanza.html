@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_iconos.html" import icono %}
+{% block titulo %}Gobernanza de datos{% endblock %}
+{% block contenido %}
+{% set i = indicadores %}
+<header class="encabezado">
+  <h1>Gobernanza de datos</h1>
+  <p class="lead">Cumplimiento del modelo de gobernanza en cada fuente: responsables, licencias, finalidad, datos personales
+    y actualización. Se basa en la Ley 1581 de 2012 (datos personales), la Ley 1712 de 2014 (clasificación de la
+    información) y los lineamientos de datos abiertos de MinTIC.</p>
+</header>
+
+<section class="resumen" aria-label="Indicadores">
+  <div><b class="num">{{ i.sin_pendientes }} / {{ i.fuentes }}</b><span>Fuentes sin hallazgos automáticos</span></div>
+  <div><b class="num">{{ i.responsable | pct(0) }}</b><span>Con responsable del dato</span></div>
+  <div><b class="num">{{ i.licencia | pct(0) }}</b><span>Con licencia de uso</span></div>
+  <div><b class="num">{{ i.finalidad | pct(0) }}</b><span>Con finalidad declarada</span></div>
+  <div class="{{ 'riesgo' if i.expuestas else '' }}"><b class="num">{{ i.expuestas }}</b><span>Columnas personales sin tratamiento</span></div>
+  <div><b class="num">{{ i.tratadas }}</b><span>Columnas seudonimizadas o enmascaradas</span></div>
+  <div><b class="num">{{ i.desactualizadas }}</b><span>Fuentes desactualizadas</span></div>
+  <div><b class="num">{{ (i.mintic | num(1)) if i.mintic is not none else "—" }}</b><span>Calidad MinTIC promedio (0–100)</span></div>
+</section>
+
+<section aria-labelledby="h-pendientes">
+  <h2 id="h-pendientes">Fuentes</h2>
+  {% if revisiones %}
+  <div class="tabla-scroll" role="region" tabindex="0" aria-labelledby="h-pendientes">
+    <table>
+      <thead><tr><th scope="col">Fuente</th><th scope="col">Clasificación</th><th scope="col">Calidad MinTIC</th><th scope="col">Pendientes</th><th scope="col"></th></tr></thead>
+      <tbody>
+      {% for x in revisiones %}{% set r = x.r %}
+        <tr>
+          <td><a href="/datos/estandarizado/{{ r.fuente }}">{{ r.titulo }}</a><div class="tenue mono">{{ r.fuente }}</div></td>
+          <td>{{ CLASIFICACIONES[r.clasificacion] }}</td>
+          <td class="n">{{ (x.puntaje | num(1)) if x.puntaje is not none else "—" }}{% if x.nivel %}<div class="tenue">{{ x.nivel }}</div>{% endif %}</td>
+          <td class="texto">{% if r.ok %}<span class="chip ok">Sin hallazgos automáticos</span>{% else %}
+            <ul class="lista-simple">{% for p in r.pendientes %}<li>{{ p }}</li>{% endfor %}</ul>{% endif %}</td>
+          <td>{% if admin and not r.ok %}<a class="btn chico" href="/fuentes/{{ r.fuente }}/editar#gobernanza">Completar</a>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="vacio-grande"><b>Todavía no hay fuentes.</b><span>Cuando cargues datos, aquí verás su cumplimiento.</span></div>
+  {% endif %}
+</section>
+
+<section class="leyenda" aria-label="Cómo se mide">
+  <b>Cómo se mide</b>
+  <span>Una columna con datos personales (detectada por la evaluación de MinTIC) cuenta como atendida si se seudonimiza
+    o enmascara, o si se publica con finalidad y base legal declaradas.</span>
+  <span>La detección es automática y no es completa: «sin hallazgos automáticos» no certifica que no haya datos
+    personales. Alguien debe revisar las columnas antes de compartir el dataset.</span>
+  <span>Una fuente está desactualizada cuando su última carga es más antigua que la frecuencia declarada en sus metadatos.</span>
+  <span>El contrato de cada dataset se descarga en formato ODCS v3.2 desde su pestaña Gobernanza o en
+    <span class="mono">GET /sources/{nombre}/contrato.odcs.yaml</span>.</span>
+</section>
+{% endblock %}

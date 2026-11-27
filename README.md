@@ -93,7 +93,7 @@ plataforma y acepta la URL de base de datos en el formato que entrega Render
    | Variable | Valor |
    | --- | --- |
    | `PLATAFORMA_DATABASE_URL` | La *Internal Database URL* de la base. **Sin ella, el servicio intenta conectarse a `localhost` y no arranca** |
-   | `PLATAFORMA_API_KEYS` y `PLATAFORMA_ADMIN_KEYS` | Claves generadas (ver `.env.example`). **Imprescindibles**: el servicio es público y, sin claves, cualquiera podría cargar y borrar datos |
+   | `PLATAFORMA_API_KEYS` y `PLATAFORMA_ADMIN_KEYS` | Claves generadas (ver `.env.example`). **Imprescindibles**: sin claves el servicio queda cerrado. No definas `PLATAFORMA_ACCESO=abierto_local` aquí |
    | `FORWARDED_ALLOW_IPS` | `*`. Así el límite de intentos de clave ve la IP real de cada persona y no la del proxy de Render |
 
 3. Despliega de nuevo. `/health` debe responder `{"status":"ok"}`.
@@ -195,7 +195,8 @@ es [`.env.example`](.env.example).
 | --- | --- |
 | `POSTGRES_PASSWORD` | Contraseña de PostgreSQL en Docker |
 | `PLATAFORMA_DATABASE_URL` | Conexión a la base cuando se ejecuta fuera de Docker |
-| `PLATAFORMA_API_KEYS` | Claves de lectura (API y web), separadas por coma. Vacío = abierta (solo desarrollo) |
+| `PLATAFORMA_API_KEYS` | Claves de lectura (API y web), separadas por coma. Sin claves el servicio queda cerrado, salvo en `abierto_local` |
+| `PLATAFORMA_ACCESO` | `claves` (por defecto) o `abierto_local` (sin ingreso, solo atiende a localhost; lo fija el `docker-compose` local). Si hay claves, se exigen en los dos modos |
 | `PLATAFORMA_ADMIN_KEYS` | Claves que además permiten cargar, actualizar y eliminar datos desde la web |
 | `PLATAFORMA_MAX_SUBIDA_MB` | Tamaño máximo de un archivo subido (200 MB por defecto) |
 | `PLATAFORMA_LANDING_BUCKET` | Bucket de S3 donde se guardan los archivos de las fuentes. Vacío = disco local (`data/landing`) |
@@ -203,7 +204,8 @@ es [`.env.example`](.env.example).
 | `PLATAFORMA_CALIDAD_MAX_FILAS` | Filas que lee la evaluación de calidad MinTIC; por encima usa una muestra aleatoria (200.000 por defecto) |
 | `PLATAFORMA_PERMITIR_REDES_PRIVADAS` | `true` permite conectar desde la web APIs en redes privadas (p. ej. internas de la universidad). Por defecto solo APIs públicas |
 | `PLATAFORMA_CORS_ORIGINS` | Sitios web autorizados a llamar la API desde el navegador |
-| `PLATAFORMA_MCP_DATABASE_URL` | Usuario de solo lectura para el servidor MCP |
+| `PLATAFORMA_MCP_DATABASE_URL` | Usuario de `crear-lector` para el servidor MCP. Obligatorio: sin él no responde |
+| `PLATAFORMA_SAL_SEUDONIMOS` | Clave secreta para seudonimizar datos personales (ver [gobernanza](docs/gobernanza.md)). Sin ella no se publica ninguna columna marcada para seudonimizar |
 | `SOCRATA_APP_TOKEN` | Token opcional de datos.gov.co; sube el límite de peticiones |
 | `GROQ_API_KEY` | Reservada para el asistente «Pregúntale a los datos» (próxima versión; aún no se usa) |
 | `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` | Reservadas como alternativas de modelo para el asistente (aún no se usan) |
@@ -223,7 +225,7 @@ En <http://localhost:8000> hay una interfaz para quienes no programan:
 | **Ficha del dataset** | Seis pestañas: **Vista previa** (las columnas elegidas al cargar, con filtros), **Columnas** (perfil estadístico e histograma de cada una), **Calidad** (evaluación según MinTIC antes y después de la limpieza, historial de cargas y reglas del contrato), **Indicadores** (KPI sugeridos con su SQL), **Bitácora** (notas sobre los datos y su tratamiento) y **Cómo usarlo** (código para R, Python y SQL) |
 | **Editar dataset** | Quitar o volver a incluir columnas, renombrarlas y describirlas; agregar registros (otro archivo, más registros de una API o filas escritas a mano) y agregar columnas desde otro archivo. Solo administradores: botón en la ficha y en Salud |
 | **Explorar** | Filtrar, ordenar y paginar cualquier tabla, y descargar exactamente esas filas en CSV (o CSV para Excel, con `;` y decimales con coma) |
-| **Salud** | Estado de cada fuente: última carga, historial reciente, reglas incumplidas y la salud de sus datos agrupada por tipo (numéricos, texto, fechas, sí/no), con botones para **actualizar**, **reemplazar el archivo** o **eliminar** la fuente |
+| **Salud** | Estado de cada fuente: última carga, historial reciente, reglas incumplidas y, para administración, la salud de sus datos agrupada por tipo (numéricos, texto, fechas, sí/no), con botones para **actualizar**, **reemplazar el archivo** o **eliminar** la fuente |
 | **Cargar datos** | Subir un archivo (CSV, Excel, JSON o Parquet) o conectar una API, revisar la vista previa y los tipos detectados, elegir la llave, las columnas obligatorias y las que se muestran en la vista previa, describir las columnas, llenar los metadatos de datos abiertos (opcional) y publicar |
 
 El buscador superior (atajo `Ctrl+K`) salta a cualquier dataset, columna o
@@ -270,7 +272,10 @@ contratación, salud, educación), cada uno con su consulta SQL; no agrupa por c
 con datos personales. La **Bitácora** guarda notas sobre los datos, el tratamiento, las
 decisiones de limpieza y los cargues; en cada cargue la plataforma anota el suyo.
 
-**Acceso:** sin claves configuradas (uso local) todo está abierto. Con claves, la
+**Acceso:** sin claves el servicio queda cerrado. La excepción es el `docker-compose` local
+(`PLATAFORMA_ACCESO=abierto_local`): no pide ingreso, publica el puerto solo en este equipo y solo
+atiende a `localhost`. Para usar `uvicorn` sin Docker y sin claves, define esa variable. Las escrituras
+que un navegador envía desde otro sitio se rechazan siempre. Con claves, la
 interfaz pide una al entrar y la recuerda en el navegador; solo las de
 `PLATAFORMA_ADMIN_KEYS` ven **Cargar datos** y los botones de administración, y son las
 únicas que pueden escribir y editar notas en la bitácora (leerla, puede cualquiera con acceso).
@@ -289,6 +294,16 @@ Tras 10 claves incorrectas desde una misma IP, la web y la API la bloquean 15 mi
   `PLATAFORMA_PERMITIR_REDES_PRIVADAS`.
 - Los archivos subidos respetan `PLATAFORMA_MAX_SUBIDA_MB` y se guardan primero en un
   temporal: si la subida falla o se pasa del límite, el archivo anterior queda intacto.
+- La web también se publica solo en este equipo (`127.0.0.1:8000`). En el modo sin ingreso
+  (`abierto_local`) solo atiende a `localhost`, así un dominio ajeno que apunte a este equipo no entra.
+- Las escrituras que un navegador envía desde otro sitio se rechazan (protección contra CSRF).
+- Los perfiles de columnas con datos personales, de la llave y de las columnas quitadas guardan y
+  muestran solo conteos: un mínimo o un máximo de cédulas es una cédula. Los perfiles son solo
+  para administración.
+- Los errores de base de datos que se guardan en el catálogo o en el log no incluyen los parámetros
+  de la sentencia, y la clave de seudonimización viaja como parámetro, nunca dentro del texto SQL.
+- `tests/test_fugas.py` busca valores personales sintéticos en todas las respuestas de la web, la
+  API y el servidor MCP, y en todo lo que puede leer un usuario de solo lectura.
 
 Las páginas se generan en el servidor con plantillas Jinja y HTMX
 (`src/plataforma/web/`): no hay paso de compilación ni dependencias de
@@ -304,7 +319,8 @@ JavaScript que instalar, y funciona sin internet.
 | `plataforma ingest <fuente>` o `--all` | Ejecuta la carga; `--full-refresh` ignora el cursor guardado |
 | `plataforma dbt-sources` | Genera las fuentes de dbt a partir del registro |
 | `plataforma init-db` | Crea los esquemas y el catálogo |
-| `plataforma crear-lector <usuario>` | Crea un usuario de PostgreSQL de solo lectura |
+| `plataforma crear-lector <usuario>` | Crea un usuario de PostgreSQL de solo lectura; si ya existe, le reduce los permisos a los actuales |
+| `plataforma gobernanza` | Revisa responsables, licencias, finalidad, datos personales sin tratar y actualización; sale con código 1 si hay datos personales expuestos |
 
 ### API
 
@@ -314,10 +330,10 @@ Documentación interactiva en <http://localhost:8000/docs>.
 | --- | --- |
 | `GET /health` | Estado del servicio (público) |
 | `GET /sources?tag=` | Fuentes con último estado, cursor y versión de esquema |
-| `GET /sources/{name}` | YAML (sin secretos), esquema vigente y último perfil |
+| `GET /sources/{name}` | YAML (sin secretos) y esquema vigente; el último perfil, solo con clave de administración |
 | `GET /sources/{name}/schema-history` | Evolución del esquema |
 | `GET /sources/{name}/runs` | Historial de ejecuciones |
-| `GET /sources/{name}/profile-history/{column}` | Serie del perfil de una columna (para detectar derivas) |
+| `GET /sources/{name}/profile-history/{column}` | Serie del perfil de una columna (para detectar derivas). Solo administración; sin valores en columnas protegidas |
 | `GET /runs/{run_id}/quality` | Resultado de cada regla en una carga |
 | `GET /sources/{name}/calidad-mintic` | Evaluación de calidad según MinTIC de la última carga: reporte antes y después de la limpieza y comparativo |
 | `GET /datasets?layer=` | Tablas disponibles en estandarizado y analitico |
@@ -341,9 +357,9 @@ curl -H "X-API-Key: <clave>" http://localhost:8000/datasets
 plataforma crear-lector estudiantes      # pide la contraseña sin mostrarla
 ```
 
-El usuario puede leer las capas `estandarizado` y `analitico` y el catálogo
-`meta`. No puede escribir ni ver la capa `origen`, que incluye las cargas en
-cuarentena. Las tablas que dbt cree después también le quedan legibles. Desde R:
+El usuario puede leer las capas `estandarizado` y `analitico` y, del catálogo, solo la vista
+`meta.v_catalogo`. No puede escribir ni ver la capa `origen` ni los perfiles. Un usuario creado
+con una versión anterior conserva el acceso a todo `meta` hasta que vuelvas a ejecutar el comando. Las tablas que dbt cree después también le quedan legibles. Desde R:
 
 ```r
 library(DBI)
@@ -384,9 +400,8 @@ En Claude Desktop, agrega a `claude_desktop_config.json` (en Windows está en
 En Claude Code:
 `claude mcp add plataforma-datos -e PLATAFORMA_MCP_DATABASE_URL=... -- <ruta>/plataforma-mcp`
 
-Usa siempre un usuario de `crear-lector`. Con el usuario principal, la
-transacción de solo lectura impide escribir, pero ese usuario conserva otros
-privilegios de administrador.
+El servidor solo funciona con un usuario de `crear-lector`: sin él, o con uno que pueda ver la capa
+de origen o los perfiles (como el principal), responde con un error.
 
 ## Fuentes de datos
 
@@ -406,7 +421,9 @@ La referencia comentada completa está en [`sources/_plantilla.yml`](sources/_pl
 | `metadata` | no | Metadatos de datos abiertos (DCAT): `publisher`, `contact_email`, `category`, `update_frequency`, `coverage`, `license` y `column_descriptions` |
 | `exclude_columns`, `column_names` | no | Columnas que no se publican (el dato original se conserva) y nombre con que se publica cada una. Los edita la web |
 | `preview_columns` | no | Columnas que muestra la vista previa. Vacío: la llave y las obligatorias, o todas |
-| `tags`, `owner`, `schedule`, `enabled`, `max_records` | no | Metadatos y límites operativos |
+| `governance` | no | Custodio, finalidad, base legal, clasificación (Ley 1712), retención y tratamiento de cada columna con datos personales. Ver [docs/gobernanza.md](docs/gobernanza.md) |
+| `tags`, `owner`, `schedule`, `max_records` | no | Metadatos y límites operativos; `owner` es el responsable del dato |
+| `enabled` | no | `false` retira la fuente: no se carga con `ingest --all`, no se publica (ni con «Actualizar datos») y no cuenta en el tablero de gobernanza. El dato original se conserva |
 
 Reglas de contrato disponibles: `not_null`, `unique`, `non_negative`, `range`,
 `in_set` y `regex`. Cada una tiene `severity` (`warn` o `error`) y
@@ -444,7 +461,8 @@ automática no la toca.
 3. Infiere tipos (las APIs abiertas devuelven números y fechas como texto) y,
    si aparecen columnas o cambian tipos, crea una versión en `meta.schema_versions`.
 4. Evalúa el contrato (`meta.quality_results`), perfila cada columna
-   (`meta.column_profiles`: nulos, distintos, mínimo, máximo, media, desviación, mediana)
+   (`meta.column_profiles`: nulos, distintos, mínimo, máximo, media, desviación, mediana; solo conteos
+   en columnas con datos personales, la llave y las quitadas)
    y hace el diagnóstico base de calidad MinTIC sobre los registros tal como llegaron.
 5. Agrega los registros crudos a `origen.<fuente>` y avanza el cursor.
 6. Publica `estandarizado.<fuente>`: tipos corregidos, nombres de columna limpios,
@@ -491,10 +509,27 @@ comparativo dice cuánto cambió cada criterio y qué hallazgos resolvió la lim
 Para agregar una regla, escribe una función `(df, metadatos) -> list[Hallazgo]` en
 `quality/mintic/reglas/` y súmala a la lista `REGLAS` de su módulo.
 
+### Gobernanza de datos
+
+Cada fuente declara su responsable, custodio, finalidad, base legal, clasificación (Ley 1712 de 2014) y
+cómo se publica cada columna con datos personales (Ley 1581 de 2012): tal cual, **seudonimizada** (código
+estable que permite cruzar tablas) o **enmascarada** (solo los últimos 3 caracteres). Ninguna de las dos es
+anonimización: otra copia del mismo dato permite revertirlas. El dato original queda en la capa de origen. Se edita en **Editar dataset → Gobernanza**, que
+sugiere seudonimizar lo que el motor de calidad detectó como dato personal.
+
+- **Página Gobernanza** (`/gobernanza`): indicadores de cumplimiento y pendientes de cada fuente.
+- **Pestaña Gobernanza** de cada dataset: roles, clasificación, política por columna y linaje (origen →
+  estandarizado → modelos de dbt).
+- **Contrato** del dataset en el estándar ODCS v3.2.0: `GET /sources/{nombre}/contrato.odcs.yaml`.
+
+El modelo completo, el marco normativo y la evaluación de alternativas (OpenMetadata, DataHub, CKAN,
+PostgreSQL Anonymizer y otras) están en [docs/gobernanza.md](docs/gobernanza.md).
+
 ## Estructura del repositorio
 
 ```text
 .
+├── docs/gobernanza.md          # modelo de gobernanza y evaluación de alternativas
 ├── sources/                    # REGISTRO DE FUENTES: un YAML por fuente
 │   ├── _plantilla.yml          # referencia completa del formato (no se carga)
 │   ├── secop_procesos.yml      # ejemplo de API grande e incremental (deshabilitada)
@@ -513,6 +548,8 @@ Para agregar una regla, escribe una función `(df, metadatos) -> list[Hallazgo]`
 │   ├── indicadores.py          # sugerencias de KPI según el esquema y el tema
 │   ├── consultas.py            # lectura, filtros y CSV compartidos por API, web y MCP
 │   ├── almacen.py              # archivos de las fuentes en disco local o en S3
+│   ├── gobernanza.py           # contrato ODCS, revisión de pendientes y linaje
+│   ├── privacidad.py           # qué columnas no pueden dejar valores en los perfiles
 │   ├── seguridad.py            # bloqueo de APIs internas (SSRF) y límite de intentos de clave
 │   ├── mcp_server.py           # servidor MCP de solo lectura para asistentes de IA
 │   └── cli.py                  # comando `plataforma`
@@ -545,15 +582,30 @@ una base aparte y bórrala al terminar:
 ```bash
 docker compose up -d db
 docker compose exec db createdb -U plataforma plataforma_test
-PLATAFORMA_TEST_DATABASE_URL=postgresql+psycopg://plataforma:plataforma@localhost:5432/plataforma_test pytest -q
+export PLATAFORMA_TEST_DATABASE_URL=postgresql+psycopg://plataforma:plataforma@localhost:5432/plataforma_test
+PLATAFORMA_DATABASE_URL=$PLATAFORMA_TEST_DATABASE_URL pytest -q
 docker compose exec db dropdb -U plataforma plataforma_test
 ```
+
+`PLATAFORMA_DATABASE_URL` también apunta a la base de prueba: así ninguna prueba toca la base real,
+aunque alguna use la conexión principal. Las pruebas corren en modo `abierto_local` (lo fija
+`tests/conftest.py`); las de acceso cambian el modo o definen claves.
 
 Las pruebas unitarias cubren la edición de datasets (`tests/test_edicion.py`: validaciones de columnas,
 archivos y filas escritas a mano), el motor de calidad MinTIC (`tests/test_mintic.py`: un caso
 por error frecuente, puntaje, nivel y comparativo), las sugerencias de indicadores
 (`tests/test_indicadores.py`), la seguridad (`tests/test_seguridad.py`: APIs internas
-bloqueadas y límite de intentos), la selección de columnas y los formatos de la web.
+bloqueadas y límite de intentos), la gobernanza (`tests/test_gobernanza.py`: modelo, contrato ODCS
+validado contra el esquema oficial, revisión de pendientes y linaje), la selección de columnas y los
+formatos de la web.
+
+`tests/test_fugas.py` comprueba que ningún dato personal salga de la plataforma. Con cédulas,
+celulares y nombres sintéticos recorre todas las rutas de la web y la API (las toma de la propia
+aplicación, así una ruta nueva también se revisa), las herramientas MCP y todo lo que puede leer un
+usuario de `crear-lector`. También verifica que los perfiles de columnas protegidas solo guarden
+conteos, que la clave de seudonimización no vaya en el texto SQL ni aparezca en un error, que el
+servicio quede cerrado sin claves, que se rechacen las escrituras desde otros sitios y que una fuente
+deshabilitada no se vuelva a publicar.
 
 La prueba de integración simula una API y hace tres cargas incrementales, que
 incluyen un cambio de esquema y una regla en cuarentena. También verifica que el
@@ -579,7 +631,17 @@ agrega columnas unidas por la llave y comprueba que releer la fuente conserve lo
 - Editar el valor de una celda o borrar filas de un dataset (hoy una fila existente se corrige subiendo
   su llave con el dato nuevo), deshacer un lote de registros agregados y agregar columnas calculadas.
 - Detección de datos personales por contenido y no solo por patrones y nombres de columna,
-  y anonimización guiada con las directrices del DANE. Hoy solo se advierte.
+  y anonimización guiada con las directrices del DANE. Hoy se detecta y se seudonimiza o enmascara por columna.
+- Gobernanza: glosario de negocio, aplicación automática de la retención y enmascaramiento por rol
+  (ver [docs/gobernanza.md](docs/gobernanza.md)).
+- Protección de datos que exige el acuerdo de datos con los nodos: no publicar conteos menores que 5,
+  suprimir los datos de una persona en todas las capas cuando lo pida y borrar el dato original al
+  vencer su plazo de retención.
+- Botón para retirar una fuente sin eliminarla (hoy se hace con `enabled: false` en su YAML).
+- Cuentas personales con roles e ingreso con la cuenta institucional de Microsoft, en lugar de claves
+  compartidas.
+- Red de proyectos para el proyecto *De la posverdad al dato*: nodos, indicadores con meta y medición
+  trazable, afirmaciones con evidencia y veredicto humano, y tablero institucional.
 - Autores de la bitácora ligados a cuentas de usuario, en lugar de un nombre escrito a mano.
 - Cargas automáticas con un orquestador (Dagster o Airflow) que lea `schedule` de cada YAML.
 - Límites de uso por clave en la API.

@@ -19,11 +19,12 @@ from typing import Any
 
 import pandas as pd
 import yaml
+from pydantic import ValidationError
 from sqlalchemy import Engine, text
 
 from .publicacion import METADATOS, nombre_columna
 from .registry.loader import RegistryError, load_file
-from .registry.models import SourceSpec
+from .registry.models import Governance, SourceSpec
 from .storage.db import quote_ident
 
 COINCIDENCIA_MINIMA = 0.5       # parte de las columnas actuales que debe traer un archivo para sumarse
@@ -193,6 +194,68 @@ def aplicar_columnas(ruta: Path, spec: SourceSpec, todas: Sequence[str], incluir
             del meta["column_descriptions"]
         if not meta:
             del d["metadata"]
+
+    return actualizar_yaml(ruta, cambiar), cambios
+
+
+# ========================================================================= gobernanza
+MAX_TEXTO_GOBIERNO = 500
+
+
+def aplicar_gobernanza(ruta: Path, spec: SourceSpec, campos: Mapping[str, str],
+                       politicas: Mapping[str, tuple[str, str]], validas: Iterable[str]) -> tuple[SourceSpec, list[str]]:
+    """Guarda roles, finalidad, clasificación y la política de cada columna (naturaleza, tratamiento).
+
+    `campos`: owner, steward, purpose, legal_basis, classification, retention_months (texto del formulario).
+    `politicas`: columna en la fuente -> (naturaleza, tratamiento). Devuelve la fuente y lo que cambió."""
+    validas = set(validas)
+    if desconocidas := [c for c in politicas if c not in validas]:
+        raise EdicionError(f"La columna «{desconocidas[0]}» no existe en la fuente. Recarga la página y vuelve a intentarlo.")
+    texto = {k: (campos.get(k) or "").strip() for k in ("owner", "steward", "purpose", "legal_basis")}
+    if largo := next((k for k, v in texto.items() if len(v) > MAX_TEXTO_GOBIERNO), None):
+        raise EdicionError(f"El campo «{largo}» supera los {MAX_TEXTO_GOBIERNO} caracteres.")
+    retencion = (campos.get("retention_months") or "").strip()
+    if retencion and (not retencion.isdigit() or int(retencion) < 1):
+        raise EdicionError("La retención debe ser un número entero de meses (1 o más), o quedar vacía.")
+    nuevo: dict[str, Any] = {k: v for k, v in (("steward", texto["steward"]), ("purpose", texto["purpose"]),
+                                                ("legal_basis", texto["legal_basis"])) if v}
+    if (clasificacion := campos.get("classification") or "publica") != "publica":
+        nuevo["classification"] = clasificacion
+    if retencion:
+        nuevo["retention_months"] = int(retencion)
+    columnas = {c: {"classification": n, "treatment": tr} for c, (n, tr) in politicas.items()
+                if (n, tr) != ("publico", "publicar")}
+    # lo que el formulario no mostraba (p. ej. columnas quitadas del dataset) se conserva
+    columnas = {**{c: p.model_dump() for c, p in spec.governance.columns.items() if c not in politicas}, **columnas}
+    if columnas:
+        nuevo["columns"] = columnas
+    try:
+        gobierno = Governance.model_validate(nuevo)
+    except ValidationError as e:
+        raise EdicionError(e.errors()[0]["msg"].removeprefix("Value error, ")) from None
+
+    cambios = []
+    if texto["owner"] != (spec.owner or ""):
+        cambios.append(f"responsable del dato: {texto['owner'] or 'sin definir'}")
+    viejo = spec.governance
+    for clave, etiqueta in (("steward", "custodio"), ("purpose", "finalidad"), ("legal_basis", "base legal"),
+                            ("classification", "clasificación"), ("retention_months", "retención")):
+        if getattr(viejo, clave) != getattr(gobierno, clave):
+            cambios.append(f"{etiqueta}: {getattr(gobierno, clave) or 'sin definir'}")
+    for c in sorted(set(viejo.columns) | set(gobierno.columns)):
+        antes, despues = viejo.columns.get(c), gobierno.columns.get(c)
+        if (antes and antes.model_dump()) != (despues and despues.model_dump()):
+            cambios.append(f"columna {c}: {despues.classification + ', ' + despues.treatment if despues else 'sin política'}")
+
+    def cambiar(d: dict[str, Any]) -> None:
+        if texto["owner"]:
+            d["owner"] = texto["owner"]
+        else:
+            d.pop("owner", None)
+        if nuevo:
+            d["governance"] = nuevo
+        else:
+            d.pop("governance", None)
 
     return actualizar_yaml(ruta, cambiar), cambios
 

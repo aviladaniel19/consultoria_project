@@ -17,6 +17,7 @@ from ...registry.models import SourceSpec
 from ...storage.db import quote_ident
 from .modelos import MetadatosDCAT, ReporteCalidad, ReporteComparativo
 from .motor import MinTicQualityEngine
+from .reglas.pii import persona_por_nombre
 
 log = logging.getLogger(__name__)
 CAPA = "estandarizado"
@@ -120,7 +121,13 @@ def ultimo(conn: Connection, fuente: str) -> dict[str, Any] | None:
 
 
 def columnas_con_datos_personales(conn: Connection, fuente: str) -> set[str]:
-    """Columnas publicadas que el motor marcó con ERR018 en la última evaluación."""
+    """Columnas publicadas que el motor marcó con ERR018 en la última evaluación, más las de texto cuyo
+    nombre indica personas: el último reporte puede ser anterior a esa regla."""
     r = ultimo(conn, fuente)
     reporte = (r or {}).get("despues") or (r or {}).get("antes") or {}
-    return {h["columna"] for h in reporte.get("hallazgos_errores", []) if h["codigo"] == "ERR018" and h["columna"]}
+    detectadas = {h["columna"] for h in reporte.get("hallazgos_errores", [])
+                  if h["codigo"] == "ERR018" and h["columna"]}
+    de_texto = conn.execute(text("""
+        SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'estandarizado' AND table_name = :t AND data_type = 'text'"""), {"t": fuente}).scalars()
+    return detectadas | {c for c in de_texto if persona_por_nombre(c)}

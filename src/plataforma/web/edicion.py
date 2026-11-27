@@ -23,7 +23,7 @@ from ..edicion import EdicionError
 from ..ingestion import archivos
 from ..ingestion.engine import IngestionError, RunResult, run_source
 from ..quality.mintic import servicio as calidad_mintic
-from ..registry.models import SourceSpec
+from ..registry.models import CLASIFICACIONES, NATURALEZAS, TRATAMIENTOS, SourceSpec
 from ..storage import catalog
 from ..storage.db import get_engine
 from . import datos, tareas
@@ -35,6 +35,7 @@ router = APIRouter(include_in_schema=False)
 
 MENSAJES = {
     "columnas": "Listo: el dataset se publicó de nuevo con los cambios en las columnas.",
+    "gobernanza": "Listo: se guardó la gobernanza y el dataset se publicó de nuevo con el tratamiento de los datos.",
     "sin_cambios": "No había cambios por guardar.",
 }
 AYUDA_TIPO = {"numeric": "número, por ejemplo 1250,5", "datetime": "fecha AAAA-MM-DD", "boolean": "Sí o No",
@@ -64,7 +65,8 @@ def _esquema_y_orden(engine: Engine, nombre: str) -> tuple[dict[str, str], list[
 
 def _pagina(request: Request, nombre: str, spec: SourceSpec | None = None, *, error: str | None = None,
             donde: str | None = None, mensaje: str | None = None, form: dict[str, dict[str, Any]] | None = None,
-            status: int = 200):
+            status: int = 200, form_gobierno: dict[str, dict[str, str]] | None = None,
+            campos_gobierno: dict[str, str] | None = None):
     spec = spec or _spec(nombre)
     engine = get_engine()
     with engine.connect() as conn:
@@ -78,9 +80,21 @@ def _pagina(request: Request, nombre: str, spec: SourceSpec | None = None, *, er
     columnas = edicion.columnas_de_edicion(spec, esquema, orden, publicadas, personales)
     if form:     # lo que el usuario había escrito cuando hubo un error: no se pierde
         columnas = [dataclasses.replace(c, **form[c.origen]) if c.origen in form else c for c in columnas]
+    politicas = []
+    for c in columnas:
+        if not c.incluida:
+            continue
+        p = spec.governance.columns.get(c.origen)
+        sugerida = p is None and c.personal and duenio != "dbt"  # detectada por MinTIC y sin política: se propone seudonimizar
+        politicas.append({"origen": c.origen, "publicada": c.publicada, "personal": c.personal, "sugerida": sugerida,
+                          "naturaleza": p.classification if p else ("personal" if sugerida else "publico"),
+                          "tratamiento": p.treatment if p else ("seudonimizar" if sugerida else "publicar")})
+    if form_gobierno:
+        politicas = [{**x, **form_gobierno.get(x["origen"], {})} for x in politicas]
     return render(request, "editar.html", status, seccion="salud", con_sesion=hay_sesion(request), f=f, spec=spec,
                   columnas=columnas, error=error, donde=donde, dbt=duenio == "dbt", max_mb=get_settings().max_subida_mb,
-                  mensaje=MENSAJES.get(mensaje or "", None), personales=sorted(personales))
+                  mensaje=MENSAJES.get(mensaje or "", None), personales=sorted(personales), politicas=politicas,
+                  gobierno=campos_gobierno or {}, hay_sal=get_settings().sal_seudonimos is not None)
 
 
 @router.get("/fuentes/{nombre}/editar")
@@ -127,6 +141,58 @@ def guardar_columnas(request: Request, nombre: str, col: list[str] = Form([]), i
         # la calidad se vuelve a medir aparte: con tablas grandes tarda y no debe frenar la respuesta
         threading.Thread(target=calidad_mintic.reevaluar, args=(engine, nueva, pub.nombres), daemon=True).start()
     return RedirectResponse(f"/fuentes/{nombre}/editar?msg=columnas", 303)
+
+
+# ------------------------------------------------------------------------ gobernanza
+@router.post("/fuentes/{nombre}/gobernanza")
+def guardar_gobernanza(request: Request, nombre: str, owner: str = Form(""), steward: str = Form(""),
+                       purpose: str = Form(""), legal_basis: str = Form(""), classification: str = Form("publica"),
+                       retention_months: str = Form(""), gcol: list[str] = Form([]), gnat: list[str] = Form([]),
+                       gtrat: list[str] = Form([]), _a: None = Depends(admin)):
+    spec = _spec(nombre)
+    _verificar_libre(nombre)
+    engine = get_engine()
+    campos = {"owner": owner, "steward": steward, "purpose": purpose, "legal_basis": legal_basis,
+              "classification": classification, "retention_months": retention_months}
+    politicas = {c: (n, tr) for c, n, tr in zip(gcol, gnat, gtrat, strict=False)}
+    form = {c: {"naturaleza": n, "tratamiento": tr, "sugerida": False} for c, (n, tr) in politicas.items()}
+
+    def volver(error: str):
+        return _pagina(request, nombre, spec, error=error, donde="gobernanza", status=400, form_gobierno=form,
+                       campos_gobierno=campos)
+
+    if classification not in CLASIFICACIONES or any(n not in NATURALEZAS or tr not in TRATAMIENTOS
+                                                    for n, tr in politicas.values()):
+        return volver("Hay una opción que no existe en el formulario. Recarga la página y vuelve a intentarlo.")
+    if any(tr != "publicar" for _, tr in politicas.values()) and _esquema_y_orden(engine, nombre)[3] == "dbt":
+        return volver("Este dataset lo construye un modelo de dbt, que no aplica el tratamiento: seudonimiza o "
+                      "enmascara en el modelo. Aquí deja «Publicar tal cual».")
+    ruta = get_settings().sources_dir / f"{nombre}.yml"
+    original = ruta.read_text(encoding="utf-8")
+    try:
+        nueva, cambios = edicion.aplicar_gobernanza(ruta, spec, campos, politicas,
+                                                    validas=_esquema_y_orden(engine, nombre)[0])
+    except EdicionError as e:
+        return volver(str(e))
+    if not cambios:
+        return RedirectResponse(f"/fuentes/{nombre}/editar?msg=sin_cambios#gobernanza", 303)
+    try:
+        with engine.begin() as conn:
+            catalog.register_source(conn, nueva)
+        pub = publicacion.publicar(engine, nueva)
+        with engine.begin() as conn:
+            catalog.agregar_nota(conn, f"estandarizado.{nombre}", "tratamiento",
+                                 "Gobernanza actualizada: " + "; ".join(cambios) + ".", "Plataforma", automatica=True)
+    except Exception as e:
+        ruta.write_text(original, encoding="utf-8")        # si no se pudo publicar, la configuración no cambia
+        with engine.begin() as conn:
+            catalog.register_source(conn, spec)
+        log.exception("no se pudo publicar %s con la nueva gobernanza", nombre)
+        return volver(f"No se guardó: {e}" if isinstance(e, publicacion.SinSal)
+                      else f"No se pudo publicar con esa gobernanza, así que no se guardó: {e}")
+    if pub:
+        threading.Thread(target=calidad_mintic.reevaluar, args=(engine, nueva, pub.nombres), daemon=True).start()
+    return RedirectResponse(f"/fuentes/{nombre}/editar?msg=gobernanza#gobernanza", 303)
 
 
 # ------------------------------------------------------------------- registros: archivo

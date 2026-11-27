@@ -48,6 +48,7 @@
       <a href="/" {% if seccion == "catalogo" %}aria-current="page"{% endif %}>{{ icono("catalogo") }}Catálogo</a>
       <a href="/explorar" {% if seccion == "explorar" %}aria-current="page"{% endif %}>{{ icono("explorar") }}Explorar</a>
       <a href="/salud" {% if seccion == "salud" %}aria-current="page"{% endif %}>{{ icono("salud") }}Salud</a>
+      <a href="/gobernanza" {% if seccion == "gobernanza" %}aria-current="page"{% endif %}>{{ icono("escudo") }}Gobernanza</a>
       {% if admin %}<a href="/cargar" {% if seccion == "cargar" %}aria-current="page"{% endif %}>{{ icono("subir") }}Cargar datos</a>{% endif %}
     </nav>
     <div class="buscador" role="search">
@@ -81,6 +82,7 @@
             <span>{{ icono("catalogo") }}Catálogo</span>{% if lateral %}<span class="insignia num">{{ lateral.datasets }}</span>{% endif %}</a>
           <a href="/explorar" {% if seccion == "explorar" %}aria-current="page"{% endif %}><span>{{ icono("explorar") }}Explorar y filtrar</span></a>
           <a href="/salud" {% if seccion == "salud" %}aria-current="page"{% endif %}><span>{{ icono("salud") }}Salud de las fuentes</span></a>
+          <a href="/gobernanza" {% if seccion == "gobernanza" %}aria-current="page"{% endif %}><span>{{ icono("escudo") }}Gobernanza</span></a>
           {% if admin %}<a href="/cargar" {% if seccion == "cargar" %}aria-current="page"{% endif %}><span>{{ icono("subir") }}Cargar datos</span></a>{% endif %}
         </nav>
       </div>
@@ -128,6 +130,7 @@
   <a href="/" {% if seccion == "catalogo" %}aria-current="page"{% endif %}>{{ icono("catalogo") }}Catálogo</a>
   <a href="/explorar" {% if seccion == "explorar" %}aria-current="page"{% endif %}>{{ icono("explorar") }}Explorar</a>
   <a href="/salud" {% if seccion == "salud" %}aria-current="page"{% endif %}>{{ icono("salud") }}Salud</a>
+  <a href="/gobernanza" {% if seccion == "gobernanza" %}aria-current="page"{% endif %}>{{ icono("escudo") }}Gobierno</a>
   {% if admin %}<a href="/cargar" {% if seccion == "cargar" %}aria-current="page"{% endif %}>{{ icono("subir") }}Cargar</a>{% endif %}
 </nav>
 </body>

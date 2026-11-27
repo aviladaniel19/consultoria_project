@@ -1,0 +1,65 @@
+{# Gobernanza del dataset: roles, finalidad, clasificación, tratamiento de datos personales y linaje. #}
+{% from "_iconos.html" import icono %}
+<div class="panel-in">
+  <p class="tenue">Quién responde por estos datos, para qué se publican, cómo se clasifican y qué se hace con los datos
+    personales. El modelo completo está en <span class="mono">docs/gobernanza.md</span>.</p>
+
+  {% if g.spec %}
+  {% set s = g.spec %}{% set gv = s.governance %}{% set r = g.revision %}
+  {% if r.pendientes %}
+  <div class="alerta" role="status"><b>Pendientes de gobernanza</b>
+    <ul class="lista-simple">{% for p in r.pendientes %}<li>{{ p }}</li>{% endfor %}</ul>
+    {% if admin %}<a class="btn chico" href="/fuentes/{{ s.name }}/editar#gobernanza">Completar en Editar dataset</a>{% endif %}
+  </div>
+  {% else %}
+  <div class="aviso-info" role="status">Sin hallazgos automáticos. La detección no es completa: revisa las columnas antes de compartir el dataset.</div>
+  {% endif %}
+
+  <div class="meta-cajas">
+    <div><span class="t">Responsable del dato</span><b>{{ s.owner or "—" }}</b></div>
+    <div><span class="t">Custodio técnico</span><b>{{ gv.steward or "—" }}</b></div>
+    <div><span class="t">Clasificación (Ley 1712)</span><b class="c-ambar">{{ g.CLASIFICACIONES[gv.classification] }}</b></div>
+    <div><span class="t">Licencia</span><b class="c-info">{{ s.metadata.license or "—" }}</b></div>
+    <div><span class="t">Retención del original</span><b>{{ (gv.retention_months ~ " meses") if gv.retention_months else "Sin límite declarado" }}</b></div>
+  </div>
+  <div class="dos-columnas">
+    <div><h3>Finalidad</h3><p class="{{ '' if gv.purpose else 'tenue' }}">{{ gv.purpose or "No se ha declarado para qué se publican estos datos." }}</p></div>
+    <div><h3>Base legal</h3><p class="{{ '' if gv.legal_basis else 'tenue' }}">{{ gv.legal_basis or "No se ha declarado la autorización o la norma que permite tratarlos." }}</p></div>
+  </div>
+
+  <h3>Columnas y datos personales</h3>
+  <div class="tabla-scroll" role="region" tabindex="0" aria-label="Política de cada columna">
+    <table>
+      <thead><tr><th scope="col">Columna publicada</th><th scope="col">Naturaleza (Ley 1581)</th><th scope="col">Cómo se publica</th></tr></thead>
+      <tbody>
+      {% for c in g.columnas %}
+        <tr>
+          <td><span class="mono">{{ c.nombre }}</span>
+            {% if c.detectada %}<span class="chip error" title="La evaluación de calidad de MinTIC detectó datos personales (ERR018)">Detectada: datos personales</span>{% endif %}</td>
+          <td>{{ g.NATURALEZAS[c.naturaleza] if c.naturaleza else "Sin clasificar" }}</td>
+          <td>{% if c.tratamiento == "publicar" %}<span class="{{ 'chip error' if c.detectada and c.nombre in r.personales_expuestas else 'tenue' }}">{{ g.TRATAMIENTOS[c.tratamiento] }}</span>
+              {% elif not g.aplica %}<span class="chip error">No se aplica: la tabla la construye dbt</span>
+              {% else %}<span class="chip ok">{{ g.TRATAMIENTOS[c.tratamiento] }}</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="botonera">
+    <a class="btn" href="/sources/{{ s.name }}/contrato.odcs.yaml" download>{{ icono("descargar") }}Descargar contrato (ODCS v3.2)</a>
+    {% if admin %}<a class="btn" href="/fuentes/{{ s.name }}/editar#gobernanza">{{ icono("editar") }}Editar gobernanza</a>{% endif %}
+  </div>
+  {% else %}
+  <p class="aviso-info">Este dataset lo construye un modelo de dbt a partir de otras tablas: su gobernanza es la de las
+    fuentes de las que viene (ver el linaje).</p>
+  {% endif %}
+
+  <h3>Linaje</h3>
+  <ol class="linaje" aria-label="De dónde vienen y a dónde van estos datos">
+    {% for t in g.linaje.antes %}<li>{% if t.startswith("origen.") %}<span class="mono" title="Capa de origen: no se publica">{{ t }}</span>{% else %}<a class="mono" href="/datos/{{ t.split('.')[0] }}/{{ t.split('.', 1)[1] }}">{{ t }}</a>{% endif %}</li>{% endfor %}
+    <li aria-current="true"><b class="mono">{{ f.capa }}.{{ f.nombre }}</b></li>
+    {% for t in g.linaje.despues %}<li>{% if t.startswith("origen.") %}<span class="mono" title="Capa de origen: no se publica">{{ t }}</span>{% else %}<a class="mono" href="/datos/{{ t.split('.')[0] }}/{{ t.split('.', 1)[1] }}">{{ t }}</a>{% endif %}</li>{% endfor %}
+  </ol>
+  <p class="tenue nota">La capa de origen guarda el dato tal como llegó y no se publica. Los modelos de dbt aparecen
+    cuando el proyecto se compila (<span class="mono">docker compose run --rm dbt build</span>).</p>
+</div>

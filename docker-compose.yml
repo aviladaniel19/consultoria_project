@@ -22,10 +22,14 @@ services:
     command: uvicorn plataforma.api.main:app --host 0.0.0.0 --port 8000
     env_file: .env
     environment:
+      PLATAFORMA_ACCESO: abierto_local
       PLATAFORMA_DATABASE_URL: postgresql+psycopg://plataforma:${POSTGRES_PASSWORD:-plataforma}@db:5432/plataforma
-    ports: ["8000:8000"]
-    # La web escribe aquí las fuentes nuevas (sources/*.yml) y los archivos subidos (data/landing)
-    volumes: ["./sources:/app/sources", "./data:/app/data"]
+    # Solo desde este equipo. El modo abierto_local no pide ingreso: si abres el puerto a una red, quita
+    # PLATAFORMA_ACCESO de aquí y configura claves.
+    ports: ["127.0.0.1:8000:8000", "[::1]:8000:8000"]
+    # La web escribe aquí las fuentes nuevas (sources/*.yml) y los archivos subidos (data/landing);
+    # de transform solo lee el manifiesto de dbt, para mostrar el linaje.
+    volumes: ["./sources:/app/sources", "./data:/app/data", "./transform:/app/transform:ro"]
     depends_on:
       db: {condition: service_healthy}
 

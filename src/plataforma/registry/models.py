@@ -124,7 +124,7 @@ class Check(_Strict):
     max_failure_rate: float = Field(default=0.0, ge=0, le=1)
 
     @model_validator(mode="after")
-    def _args_por_regla(self) -> "Check":
+    def _args_por_regla(self) -> Check:
         if self.rule == "range" and self.min is None and self.max is None:
             raise ValueError("la regla 'range' necesita 'min' y/o 'max'")
         if self.rule == "in_set" and not self.values:
@@ -153,6 +153,46 @@ class Metadata(_Strict):
         default_factory=dict, description="Descripción de cada columna, por su nombre en la fuente")
 
 
+# ---------------------------------------------------------------------- gobernanza
+# Clasificación de la información según la Ley 1712 de 2014 (transparencia y acceso a la información).
+CLASIFICACIONES = {"publica": "Pública", "clasificada": "Pública clasificada", "reservada": "Pública reservada"}
+# Naturaleza del dato de cada columna según la Ley 1581 de 2012 (protección de datos personales).
+NATURALEZAS = {"publico": "Dato no personal", "personal": "Dato personal", "sensible": "Dato sensible"}
+# Cómo se publica la columna en la capa estandarizada. El dato original siempre queda en origen.
+TRATAMIENTOS = {"publicar": "Publicar tal cual", "seudonimizar": "Seudonimizar (código estable)",
+                "enmascarar": "Enmascarar (solo los últimos 3 caracteres)"}
+
+
+class ColumnPolicy(_Strict):
+    classification: Literal["publico", "personal", "sensible"] = "publico"
+    treatment: Literal["publicar", "seudonimizar", "enmascarar"] = "publicar"
+
+
+class Governance(_Strict):
+    """Roles, finalidad y tratamiento de los datos. Ver docs/gobernanza.md.
+
+    El responsable del dato es `owner` de la fuente; aquí van los demás roles y las políticas."""
+    steward: str | None = Field(default=None, description="Custodio técnico: quien mantiene la carga")
+    purpose: str | None = Field(default=None, description="Finalidad para la que se publican los datos")
+    legal_basis: str | None = Field(default=None, description="Autorización o norma que permite el tratamiento")
+    classification: Literal["publica", "clasificada", "reservada"] = "publica"
+    retention_months: int | None = Field(default=None, ge=1, description="Meses que se conserva el dato original")
+    columns: dict[str, ColumnPolicy] = Field(default_factory=dict, description="Política por columna (nombre en la fuente)")
+
+    @model_validator(mode="after")
+    def _personales_justificados(self) -> Governance:
+        expuestas = [c for c, p in self.columns.items()
+                     if p.classification != "publico" and p.treatment == "publicar"]
+        if expuestas and not (self.purpose and self.legal_basis):
+            raise ValueError(f"la columna «{expuestas[0]}» tiene datos personales y se publica sin tratamiento: "
+                             "seudonimízala o enmascárala, o declara la finalidad y la base legal")
+        return self
+
+    def tratamiento(self, columna: str) -> str:
+        p = self.columns.get(columna)
+        return p.treatment if p else "publicar"
+
+
 # -------------------------------------------------------------------------- fuente
 class SourceSpec(_Strict):
     name: str = Field(description="Identificador único: minúsculas, números y guion bajo")
@@ -170,6 +210,7 @@ class SourceSpec(_Strict):
     primary_key: list[str] = Field(default_factory=list)
     contract: Contract = Field(default_factory=Contract)
     metadata: Metadata = Field(default_factory=Metadata)
+    governance: Governance = Field(default_factory=Governance)
     exclude_columns: list[str] = Field(
         default_factory=list,
         description="Columnas (nombre en la fuente) que NO se publican en estandarizado. El dato original "
@@ -199,7 +240,7 @@ class SourceSpec(_Strict):
         return data
 
     @model_validator(mode="after")
-    def _coherencia(self) -> "SourceSpec":
+    def _coherencia(self) -> SourceSpec:
         if self.type == "file" and not isinstance(self.pagination, NoPagination):
             raise ValueError("las fuentes 'file' no usan paginación")
         if self.type == "file" and self.incremental and self.incremental.filter:

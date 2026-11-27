@@ -13,17 +13,19 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 from uuid import UUID
 
+import yaml
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Security
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
 from sqlalchemy import Connection, make_url, text
 from sqlalchemy.exc import OperationalError
 
-from .. import consultas
-from ..config import claves_acceso, get_settings, split_csv
+from .. import consultas, gobernanza, privacidad
+from ..config import acceso_abierto, claves_acceso, get_settings, split_csv
 from ..quality.mintic import servicio as calidad_mintic
-from ..seguridad import intentos_clave
+from ..registry.models import SourceSpec
+from ..seguridad import intentos_clave, peticion_no_permitida
 from ..storage.db import bootstrap, get_engine
 from ..web import instalar_frontend
 
@@ -50,8 +52,11 @@ async def lifespan(_: FastAPI):
     except OperationalError as e:
         log.critical(_sin_base_de_datos(e))
         raise SystemExit(3) from None          # sin base de datos no hay servicio: salir sin traceback
-    if not claves_acceso():
-        log.warning("PLATAFORMA_API_KEYS está vacío: la API queda abierta. Úsalo solo en desarrollo local.")
+    if acceso_abierto():
+        log.warning("Modo abierto_local: no se pide ingreso. Solo para este equipo; no lo publiques en una red.")
+    elif not claves_acceso():
+        log.error("No hay claves configuradas: el servicio queda cerrado. Define PLATAFORMA_API_KEYS y "
+                  "PLATAFORMA_ADMIN_KEYS, o PLATAFORMA_ACCESO=abierto_local solo en tu equipo.")
     yield
 
 
@@ -66,15 +71,24 @@ if origins := split_csv(get_settings().cors_origins):
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET"],
                        allow_headers=["X-API-Key"])
 
+
+
+@app.middleware("http")
+async def mismo_sitio(request: Request, call_next):
+    if motivo := peticion_no_permitida(request.method, request.url.path, request.headers):
+        return PlainTextResponse(motivo, 403)
+    return await call_next(request)
+
+
 _api_key = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
 def require_key(request: Request, key: str | None = Security(_api_key)) -> None:
-    """Exige una clave de PLATAFORMA_API_KEYS o PLATAFORMA_ADMIN_KEYS. Sin claves, no exige nada.
+    """Exige una clave de PLATAFORMA_API_KEYS o PLATAFORMA_ADMIN_KEYS, salvo en modo abierto_local.
     Tras varias claves incorrectas desde una misma IP responde 429 un rato (contra la fuerza bruta)."""
-    keys = claves_acceso()
-    if not keys:
+    if acceso_abierto():
         return
+    keys = claves_acceso()
     ip = request.client.host if request.client else "desconocida"
     if espera := intentos_clave.bloqueado(ip):
         raise HTTPException(429, "demasiadas claves incorrectas; intenta más tarde",
@@ -84,6 +98,12 @@ def require_key(request: Request, key: str | None = Security(_api_key)) -> None:
             intentos_clave.fallo(ip)
         raise HTTPException(401, "falta la cabecera X-API-Key o la clave no es válida",
                             headers={"WWW-Authenticate": "APIKey"})
+
+
+def es_administracion(key: str | None = Security(_api_key)) -> bool:
+    if acceso_abierto():
+        return True
+    return bool(key) and any(secrets.compare_digest(key, k) for k in split_csv(get_settings().admin_keys))
 
 
 router = APIRouter(dependencies=[Depends(require_key)])
@@ -126,7 +146,8 @@ def list_sources(tag: str | None = None, conn: Connection = Depends(db)) -> list
 
 
 @router.get("/sources/{name}", tags=["catálogo"])
-def source_detail(name: str, conn: Connection = Depends(db)) -> dict[str, Any]:
+def source_detail(name: str, admin: bool = Depends(es_administracion),
+                  conn: Connection = Depends(db)) -> dict[str, Any]:
     src = conn.execute(text("SELECT * FROM meta.sources WHERE name = :n"), {"n": name}).first()
     if not src:
         raise HTTPException(404, f"fuente '{name}' no registrada")
@@ -134,16 +155,18 @@ def source_detail(name: str, conn: Connection = Depends(db)) -> dict[str, Any]:
         SELECT version, columns, added, retyped, detected_at FROM meta.schema_versions
         WHERE source_name = :n ORDER BY version DESC LIMIT 1
     """), {"n": name}).first()
-    profiles = conn.execute(text("""
-        SELECT p.* FROM meta.column_profiles p
-        WHERE p.run_id = (SELECT run_id FROM meta.runs WHERE source_name = :n AND records_loaded > 0
-                          ORDER BY started_at DESC LIMIT 1)
-        ORDER BY p.column_name
-    """), {"n": name})
+    perfiles: list[dict[str, Any]] = []
+    if admin:                                   # los perfiles son de administración
+        perfiles = privacidad.perfiles_visibles(conn, name, rows(conn.execute(text("""
+            SELECT p.* FROM meta.column_profiles p
+            WHERE p.run_id = (SELECT run_id FROM meta.runs WHERE source_name = :n AND records_loaded > 0
+                              ORDER BY started_at DESC LIMIT 1)
+            ORDER BY p.column_name
+        """), {"n": name})))
     return {
         "source": dict(src._mapping),
         "schema": dict(schema._mapping) if schema else None,
-        "last_profile": rows(profiles),
+        "last_profile": perfiles,
     }
 
 
@@ -155,6 +178,26 @@ def calidad_mintic_fuente(name: str, conn: Connection = Depends(db)) -> dict[str
     if reporte is None:
         raise HTTPException(404, f"la fuente '{name}' no tiene evaluación de calidad; se genera en cada carga")
     return reporte
+
+
+@router.get("/sources/{name}/contrato.odcs.yaml", tags=["gobernanza"], response_class=PlainTextResponse)
+def contrato_odcs(name: str, conn: Connection = Depends(db)) -> PlainTextResponse:
+    """Contrato del dataset publicado según el Open Data Contract Standard v3.2.0: esquema, llave, reglas
+    de calidad, roles, finalidad, clasificación (Ley 1712) y tratamiento de los datos personales."""
+    fila = conn.execute(text("SELECT spec FROM meta.sources WHERE name = :n"), {"n": name}).first()
+    if not fila:
+        raise HTTPException(404, f"la fuente '{name}' no existe")
+    columnas = consultas.columnas(conn, "estandarizado", name)
+    if not columnas:
+        raise HTTPException(404, f"la fuente '{name}' todavía no tiene un dataset publicado")
+    construida = conn.execute(text("SELECT columnas, construida_por FROM meta.construcciones WHERE tabla = :t"),
+                              {"t": f"estandarizado.{name}"}).first()
+    nombres, duenio = ((construida[0] or {}), construida[1]) if construida else ({}, None)
+    contrato = gobernanza.contrato_odcs(SourceSpec.model_validate(fila[0]), columnas, nombres,
+                                        aplica=duenio != "dbt")
+    cuerpo = yaml.safe_dump(contrato, sort_keys=False, allow_unicode=True)
+    return PlainTextResponse(cuerpo, media_type="application/yaml; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{name}.odcs.yaml"'})
 
 
 @router.get("/sources/{name}/schema-history", tags=["catálogo"])
@@ -173,13 +216,18 @@ def source_runs(name: str, limit: int = Query(20, ge=1, le=200), conn: Connectio
 
 
 @router.get("/sources/{name}/profile-history/{column}", tags=["calidad"])
-def profile_history(name: str, column: str, conn: Connection = Depends(db)):
-    """Serie del perfil de una columna a lo largo de las cargas: insumo para detectar derivas."""
-    return rows(conn.execute(text("""
+def profile_history(name: str, column: str, admin: bool = Depends(es_administracion),
+                    conn: Connection = Depends(db)):
+    """Serie del perfil de una columna a lo largo de las cargas: insumo para detectar derivas. Solo para
+    administración; en las columnas protegidas, solo conteos."""
+    if not admin:
+        raise HTTPException(403, "los perfiles de columnas requieren una clave de administración")
+    serie = rows(conn.execute(text("""
         SELECT r.started_at, p.n, p.null_rate, p.n_distinct, p.mean, p.std, p.p50, p.min_value, p.max_value
         FROM meta.column_profiles p JOIN meta.runs r USING (run_id)
         WHERE p.source_name = :n AND p.column_name = :c ORDER BY r.started_at
     """), {"n": name, "c": column}))
+    return privacidad.perfiles_visibles(conn, name, serie, columna=column)
 
 
 @router.get("/runs/{run_id}/quality", tags=["calidad"])

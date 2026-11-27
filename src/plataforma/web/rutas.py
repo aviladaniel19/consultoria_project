@@ -18,8 +18,9 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import Connection
 
 from .. import consultas
-from ..config import claves_acceso, get_settings, split_csv
+from ..config import acceso_abierto, claves_acceso, get_settings, split_csv
 from ..quality.mintic import servicio as calidad_mintic
+from ..registry.models import CLASIFICACIONES, NATURALEZAS, TRATAMIENTOS
 from ..seguridad import intentos_clave
 from ..storage.catalog import CATEGORIAS_BITACORA
 from ..storage.db import get_engine
@@ -122,7 +123,8 @@ templates.env.filters.update(num=fmt_num, compacto=fmt_compacto, fecha=fmt_fecha
                              pct=fmt_pct, celda=fmt_celda)
 templates.env.globals.update(ESTADOS=ESTADOS, REGLAS=REGLAS, OPERADORES=consultas.OPERADORES,
                              NUMERICOS=datos.NUMERICOS, CATEGORIAS_BITACORA=CATEGORIAS_BITACORA,
-                             TIPOS_CARGA=TIPOS_CARGA)
+                             TIPOS_CARGA=TIPOS_CARGA, CLASIFICACIONES=CLASIFICACIONES, NATURALEZAS=NATURALEZAS,
+                             TRATAMIENTOS=TRATAMIENTOS)
 
 
 # -------------------------------------------------------------------------- acceso
@@ -142,16 +144,16 @@ def hay_sesion(request: Request) -> bool:
 
 
 def puede_administrar(request: Request) -> bool:
-    """Cargar, actualizar y eliminar fuentes. Sin claves configuradas (uso local), cualquiera puede."""
-    if not claves_acceso():
+    """Cargar, actualizar y eliminar fuentes. En modo abierto_local, quien usa el equipo puede."""
+    if acceso_abierto():
         return True
     return _clave_valida(request.cookies.get(COOKIE), split_csv(get_settings().admin_keys))
 
 
 def sesion(request: Request) -> bool:
-    """Si la API tiene claves, el frontend pide una de ellas una vez y la guarda en una cookie.
+    """Salvo en modo abierto_local, el frontend pide una clave una vez y la guarda en una cookie.
     Devuelve True cuando hay sesión que se pueda cerrar."""
-    if not claves_acceso():
+    if acceso_abierto():
         return False
     if _clave_valida(request.cookies.get(COOKIE)):
         return True
@@ -194,7 +196,7 @@ def render(request: Request, plantilla: str, status_code: int = 200, headers: di
     # Los fragmentos (plantillas «_…») no llevan el marco de la página. Sin sesión válida no se muestra
     # nada del catálogo: la página de ingreso no debe revelar qué datasets hay.
     if "lateral" not in contexto and not plantilla.startswith("_"):
-        visible = not claves_acceso() or _clave_valida(request.cookies.get(COOKIE))
+        visible = acceso_abierto() or _clave_valida(request.cookies.get(COOKIE))
         contexto["lateral"] = _lateral(request) if visible else None
     return templates.TemplateResponse(request, plantilla, contexto, status_code=status_code, headers=headers)
 
@@ -210,9 +212,10 @@ def no_encontrado(request: Request, mensaje: str, con_sesion: bool) -> HTMLRespo
 
 @router.get("/ingresar")
 def ingresar_form(request: Request, siguiente: str = "/", error: bool = False):
-    if not claves_acceso():
+    if acceso_abierto():
         return RedirectResponse(_destino_seguro(siguiente), 303)
     return render(request, "ingresar.html", siguiente=_destino_seguro(siguiente), error=error,
+                  sin_configurar=not claves_acceso(),
                   seccion=None, con_sesion=False)
 
 
@@ -261,7 +264,7 @@ def buscar(request: Request, q: str = "", con_sesion: bool = Depends(sesion),
 
 # --------------------------------------------------------------------------- ficha
 PESTANAS = {"vista": "Vista previa", "columnas": "Columnas", "calidad": "Calidad",
-            "indicadores": "Indicadores", "bitacora": "Bitácora", "uso": "Cómo usarlo"}
+            "indicadores": "Indicadores", "gobernanza": "Gobernanza", "bitacora": "Bitácora", "uso": "Cómo usarlo"}
 FILAS_VISTA = 20
 
 
@@ -295,6 +298,8 @@ def _contenido_pestana(request: Request, conn: Connection, f: dict[str, Any], pe
                 "mintic": calidad_mintic.ultimo(conn, nombre)}
     if pestana == "indicadores":
         return {"kpi": datos.sugerencias_indicadores(conn, f)}
+    if pestana == "gobernanza":
+        return {"g": datos.gobernanza_ficha(conn, f)}
     if pestana == "bitacora":
         return {"notas": datos.notas(conn, f"{f['capa']}.{f['nombre']}")}
     return {"base": str(request.base_url).rstrip("/")}
@@ -397,9 +402,15 @@ def explorar_csv(request: Request, capa: str, nombre: str, sep: str = ",",
 
 
 # --------------------------------------------------------------------------- salud
+@router.get("/gobernanza")
+def gobernanza(request: Request, con_sesion: bool = Depends(sesion), conn: Connection = Depends(conexion)):
+    return render(request, "gobernanza.html", seccion="gobernanza", con_sesion=con_sesion,
+                  **datos.tablero_gobernanza(conn))
+
+
 @router.get("/salud")
 def salud(request: Request, con_sesion: bool = Depends(sesion), conn: Connection = Depends(conexion)):
-    fuentes = datos.salud(conn)
+    fuentes = datos.salud(conn, perfiles=puede_administrar(request))
     activas = [f for f in fuentes if f["enabled"]]
     resumen = {
         "total": len(fuentes),

@@ -129,8 +129,8 @@ def crear_lector(
                                        help="Contraseña; si se omite, se pide sin mostrarla")],
 ) -> None:
     """Crea (o actualiza) un usuario de PostgreSQL de solo lectura sobre las capas estandarizada y
-    analítica y el catálogo, para consultar desde R, Python o el servidor MCP. No ve la capa de
-    origen, que incluye las cargas en cuarentena."""
+    analítica, para consultar desde R, Python o el servidor MCP. Del catálogo solo lee la vista
+    meta.v_catalogo. Si el usuario ya existía, le quita el acceso al resto de meta."""
     from psycopg import sql
     from sqlalchemy import text
 
@@ -142,19 +142,49 @@ def crear_lector(
         raise typer.Exit(1)
     engine = get_engine()
     bootstrap(engine)
-    rol, esquemas = sql.Identifier(usuario), sql.SQL(", ").join(
-        sql.Identifier(s) for s in ("estandarizado", "analitico", "meta"))
+    rol = sql.Identifier(usuario)
+    esquemas = sql.SQL(", ").join(sql.Identifier(s) for s in ("estandarizado", "analitico"))
     with engine.begin() as conn:
         existe = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :u"), {"u": usuario}).first()
         # composición de psycopg: el nombre y la clave van escapados, nunca interpolados como texto
         raw = conn.connection.driver_connection
         accion = "ALTER ROLE {} WITH LOGIN PASSWORD {}" if existe else "CREATE ROLE {} WITH LOGIN PASSWORD {}"
         raw.execute(sql.SQL(accion).format(rol, sql.Literal(clave)))
-        raw.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(esquemas, rol))
+        raw.execute(sql.SQL("GRANT USAGE ON SCHEMA {}, meta TO {}").format(esquemas, rol))
+        # el catálogo guarda estadísticas y errores del dato original: solo se concede la vista
+        raw.execute(sql.SQL("REVOKE SELECT ON ALL TABLES IN SCHEMA meta FROM {}").format(rol))
+        raw.execute(sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA meta REVOKE SELECT ON TABLES FROM {}").format(rol))
+        raw.execute(sql.SQL("GRANT SELECT ON meta.v_catalogo TO {}").format(rol))
         raw.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(esquemas, rol))
         # las tablas que dbt cree después también quedan legibles
         raw.execute(sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA {} GRANT SELECT ON TABLES TO {}").format(esquemas, rol))
     typer.secho(f"usuario '{usuario}' {'actualizado' if existe else 'creado'} con acceso de solo lectura", fg="green")
+
+
+@app.command("gobernanza")
+def gobernanza_cmd() -> None:
+    """Revisa el modelo de gobernanza en cada fuente: responsables, licencias, finalidad, datos personales
+    sin tratamiento y actualización. Sale con código 1 si hay datos personales publicados sin tratar."""
+    from .storage.db import bootstrap, get_engine
+    from .web import datos
+
+    engine = get_engine()
+    bootstrap(engine)
+    with engine.connect() as conn:
+        tablero = datos.tablero_gobernanza(conn)
+    i = tablero["indicadores"]
+    typer.echo(f"{i['sin_pendientes']} de {i['fuentes']} fuentes sin hallazgos automáticos · "
+               f"{i['expuestas']} columnas personales sin tratamiento · {i['tratadas']} tratadas")
+    for x in tablero["revisiones"]:
+        r = x["r"]
+        typer.echo("")
+        typer.secho(r.fuente, bold=True)
+        if r.ok:
+            typer.secho("  sin hallazgos automáticos", fg="green")
+        for pendiente in r.pendientes:
+            typer.secho(f"  - {pendiente}", fg="red" if pendiente.startswith("Datos personales") else "yellow")
+    if i["expuestas"]:
+        raise typer.Exit(1)
 
 
 @app.command()

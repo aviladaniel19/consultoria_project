@@ -30,7 +30,7 @@ if not exist ".env" (
 )
 findstr /r /c:"^PLATAFORMA_API_KEYS=..*" ".env" >nul
 if errorlevel 1 (
-    echo  AVISO: PLATAFORMA_API_KEYS esta vacio en .env, la API quedara abierta.
+    echo  AVISO: sin claves en .env no se pide ingreso. El puerto solo se abre en este equipo.
     echo         Usalo solo en tu equipo. Ver README, seccion API.
     echo.
 )

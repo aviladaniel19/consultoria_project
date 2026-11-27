@@ -4,6 +4,8 @@
 <div class="caja-centro">
   <h1>Ingresar</h1>
   <p class="tenue">Escribe la clave de acceso que te entregó el administrador de la plataforma.</p>
+  {% if sin_configurar %}<div class="alerta" role="alert">El servicio está cerrado porque no tiene claves configuradas.
+    Quien lo administra debe definir <span class="mono">PLATAFORMA_ADMIN_KEYS</span>.</div>{% endif %}
   {% if error %}<div class="alerta" role="alert">La clave no es válida. Revisa que esté completa, sin espacios.</div>{% endif %}
   <form method="post" action="/ingresar">
     <input type="hidden" name="siguiente" value="{{ siguiente }}">

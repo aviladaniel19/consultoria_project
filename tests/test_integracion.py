@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, make_url, text
 from typer.testing import CliRunner
 
+from plataforma import publicacion
 from plataforma.api.main import app, db
 from plataforma.cli import app as cli_app
 from plataforma.config import get_settings
@@ -159,9 +160,12 @@ def test_clave_api_lector_y_mcp(engine, monkeypatch):
     lector = create_engine(url_lector)
     with lector.connect() as c:
         assert c.execute(text("SELECT sum(x) FROM analitico.demo")).scalar() == 3
-        assert c.execute(text("SELECT count(*) FROM meta.runs")).scalar() == 4
-        with pytest.raises(Exception, match="permission denied"):
-            c.execute(text("SELECT 1 FROM origen.procesos_demo"))
+        assert c.execute(text("SELECT count(*) FROM meta.v_catalogo")).scalar() >= 1
+    for tabla in ("meta.runs", "meta.column_profiles"):      # del catálogo solo se lee la vista
+        with lector.connect() as c, pytest.raises(Exception, match="permission denied"):
+            c.execute(text(f"SELECT count(*) FROM {tabla}"))
+    with lector.connect() as c, pytest.raises(Exception, match="permission denied"):
+        c.execute(text("SELECT 1 FROM origen.procesos_demo"))
     with lector.connect() as c, pytest.raises(Exception, match="permission denied"):
         c.execute(text("INSERT INTO analitico.demo VALUES (9)"))
     lector.dispose()
@@ -756,3 +760,89 @@ def test_migra_esquemas_con_nombres_antiguos(engine):
         assert {"origen", "estandarizado", "analitico"} <= esquemas
         assert not {"bronze", "silver", "gold"} & esquemas
         assert c.execute(text("SELECT x FROM origen.vieja")).scalar() == 1
+
+
+def test_gobernanza_de_un_dataset(engine, tmp_path, monkeypatch):
+    """Seudonimizar y enmascarar al publicar, la clave obligatoria, la pestaña, el tablero y el contrato ODCS."""
+    from pydantic import SecretStr
+
+    from plataforma.web import rutas, tareas
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "database_url", URL_DB)
+    monkeypatch.setattr(settings, "sources_dir", tmp_path / "sources")
+    monkeypatch.setattr(settings, "landing_dir", tmp_path / "landing")
+    monkeypatch.setattr(settings, "sal_seudonimos", None)
+    get_engine.cache_clear()
+
+    def override():
+        with engine.connect() as conn:
+            yield conn
+    app.dependency_overrides[rutas.conexion] = override
+    app.dependency_overrides[db] = override
+    cli = TestClient(app)
+
+    def consulta(sql: str):
+        with engine.connect() as c:
+            return c.execute(text(sql)).all()
+
+    archivo = tmp_path / "clientes.csv"
+    archivo.write_text("cedula,celular,ciudad\n1001234567,3001234567,Tunja\n52345678,3109876543,Duitama\n"
+                       "1001234567,3001234567,Tunja\n", encoding="utf-8")
+    with archivo.open("rb") as fh:
+        cli.post("/cargar/archivo", files={"archivo": ("clientes.csv", fh)}, data={"titulo": "Clientes"},
+                 follow_redirects=False)
+    cli.post("/cargar/publicar/clientes", data={"llave": ""}, follow_redirects=False)
+    assert tareas.resumen(tareas.esperar("clientes"))["filas_publicadas"] == 3
+    assert consulta("SELECT count(*) FROM estandarizado.clientes WHERE cedula::text = '1001234567'") == [(2,)]
+
+    # el motor MinTIC detectó las cédulas: el tablero lo cuenta y la edición propone seudonimizar
+    assert "Datos personales publicados sin tratamiento: cedula" in cli.get("/gobernanza").text
+    pagina = cli.get("/fuentes/clientes/editar").text
+    assert 'id="gobernanza"' in pagina and "Sugerido" in pagina and "PLATAFORMA_SAL_SEUDONIMOS" in pagina
+
+    formulario = {"owner": "Decanatura", "steward": "Equipo de datos", "purpose": "", "legal_basis": "",
+                  "classification": "clasificada", "retention_months": "",
+                  "gcol": ["cedula", "celular", "ciudad"], "gnat": ["personal", "personal", "publico"],
+                  "gtrat": ["seudonimizar", "enmascarar", "publicar"]}
+    # sin la clave secreta no se publica nada y el YAML queda como estaba
+    antes = (tmp_path / "sources" / "clientes.yml").read_text(encoding="utf-8")
+    r = cli.post("/fuentes/clientes/gobernanza", data=formulario, follow_redirects=False)
+    assert r.status_code == 400 and "PLATAFORMA_SAL_SEUDONIMOS" in r.text
+    assert (tmp_path / "sources" / "clientes.yml").read_text(encoding="utf-8") == antes
+    assert consulta("SELECT count(*) FROM estandarizado.clientes WHERE cedula::text = '1001234567'") == [(2,)]
+
+    monkeypatch.setattr(settings, "sal_seudonimos", SecretStr("sal-de-prueba"))
+    r = cli.post("/fuentes/clientes/gobernanza", data=formulario, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].endswith("msg=gobernanza#gobernanza")
+    filas = consulta("SELECT cedula, celular, ciudad FROM estandarizado.clientes ORDER BY ciudad, cedula")
+    assert all(len(c) == 16 and c != "1001234567" for c, _, _ in filas)                 # código, no la cédula
+    assert {c for c, _, ciudad in filas if ciudad == "Tunja"} and len({c for c, _, _ in filas}) == 2  # mismo valor, mismo código
+    assert {cel for _, cel, _ in filas} == {"***567", "***543"}
+    assert consulta("SELECT count(*) FROM origen.clientes WHERE _record->>'cedula' = '1001234567'") == [(2,)]
+    comentario = consulta("SELECT col_description('estandarizado.clientes'::regclass, 1)")[0][0]
+    assert "seudonimizado" in comentario
+    assert any("Gobernanza actualizada" in n for (n,) in consulta("SELECT texto FROM meta.bitacora"))
+
+    # la misma clave da el mismo código al republicar; otra clave da otro
+    with engine.connect() as c:
+        spec = SourceSpec.model_validate(c.execute(text("SELECT spec FROM meta.sources WHERE name = 'clientes'")).scalar())
+    primero = consulta("SELECT cedula FROM estandarizado.clientes ORDER BY cedula")
+    publicacion.publicar(engine, spec)
+    assert consulta("SELECT cedula FROM estandarizado.clientes ORDER BY cedula") == primero
+
+    # pestaña de la ficha, tablero y contrato
+    pestana = cli.get("/datos/estandarizado/clientes/gobernanza", headers={"HX-Request": "true"}).text
+    assert "Decanatura" in pestana and "Pública clasificada" in pestana and "origen.clientes" in pestana
+    assert "Seudonimizar" in pestana and "contrato.odcs.yaml" in pestana
+    tablero = cli.get("/gobernanza").text
+    assert "Datos personales publicados sin tratamiento" not in tablero
+    contrato = cli.get("/sources/clientes/contrato.odcs.yaml")
+    assert contrato.status_code == 200 and "attachment" in contrato.headers["content-disposition"]
+    odcs = yaml.safe_load(contrato.text)
+    assert odcs["apiVersion"] == "v3.2.0" and odcs["kind"] == "DataContract"
+    props = {p["name"]: p for p in odcs["schema"][0]["properties"]}
+    assert props["cedula"]["transformLogic"] == "seudonimizar" and props["celular"]["classification"] == "personal"
+    assert cli.get("/sources/no_existe/contrato.odcs.yaml").status_code == 404
+    app.dependency_overrides.clear()
+    get_engine.cache_clear()

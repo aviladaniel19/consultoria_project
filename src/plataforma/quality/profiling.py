@@ -6,6 +6,7 @@ texto, así que el tipo se infiere por la proporción de valores convertibles.
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -69,7 +70,7 @@ def _f(x: Any) -> float | None:
     return None if x is None or pd.isna(x) else float(x)
 
 
-def profile_column(name: str, s: pd.Series, inferred: str) -> ColumnProfile:
+def profile_column(name: str, s: pd.Series, inferred: str, solo_conteos: bool = False) -> ColumnProfile:
     n = len(s)
     p = ColumnProfile(
         column_name=name,
@@ -78,6 +79,8 @@ def profile_column(name: str, s: pd.Series, inferred: str) -> ColumnProfile:
         null_rate=float(s.isna().mean()) if n else 0.0,
         n_distinct=int(_hashable(s).nunique(dropna=True)),
     )
+    if solo_conteos:
+        return p            # en datos personales el mínimo, el máximo y la mediana son los datos mismos
     if inferred == "numeric":
         x = as_numeric(s).dropna()
         if not x.empty:
@@ -91,6 +94,7 @@ def profile_column(name: str, s: pd.Series, inferred: str) -> ColumnProfile:
     return p
 
 
-def profile(df: pd.DataFrame, schema: dict[str, str] | None = None) -> list[ColumnProfile]:
+def profile(df: pd.DataFrame, schema: dict[str, str] | None = None,
+            solo_conteos: Collection[str] = ()) -> list[ColumnProfile]:
     schema = schema or infer_schema(df)
-    return [profile_column(c, df[c], schema[c]) for c in schema]
+    return [profile_column(c, df[c], schema[c], c in solo_conteos) for c in schema]

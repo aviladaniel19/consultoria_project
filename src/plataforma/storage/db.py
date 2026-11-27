@@ -8,7 +8,8 @@ from ..config import get_settings
 
 @lru_cache
 def get_engine(url: str | None = None) -> Engine:
-    return create_engine(url or get_settings().database_url, pool_pre_ping=True, future=True)
+    # hide_parameters: los errores se guardan en meta.runs y en el log, y no deben llevar los registros
+    return create_engine(url or get_settings().database_url, pool_pre_ping=True, future=True, hide_parameters=True)
 
 
 def bootstrap(engine: Engine) -> None:

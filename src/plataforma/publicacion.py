@@ -49,8 +49,31 @@ def nombre_columna(original: str, usados: set[str]) -> str:
     return s
 
 
-def _expresion(clave: str, tipo: str) -> sql.Composable:
+class SinSal(ValueError):
+    """Hay columnas para seudonimizar y no está configurada PLATAFORMA_SAL_SEUDONIMOS."""
+
+
+def _sal() -> str:
+    from .config import get_settings
+
+    sal = get_settings().sal_seudonimos
+    if sal is None or not sal.get_secret_value().strip():
+        raise SinSal("Hay columnas marcadas para seudonimizar y falta la clave PLATAFORMA_SAL_SEUDONIMOS en el "
+                     "archivo .env. Sin ella no se publican esos datos: agrégala y vuelve a publicar.")
+    return sal.get_secret_value()
+
+
+def _expresion(clave: str, tipo: str, tratamiento: str = "publicar") -> sql.Composable:
     campo = sql.SQL("rec ->> {}").format(sql.Literal(clave))
+    if tratamiento == "seudonimizar":
+        # código estable: sirve para cruzar tablas, no es anonimización (otra copia del dato, o quien pueda
+        # cargar filas, permite asociar código y valor). La clave no va en la sentencia, que PostgreSQL escribe
+        # en su log si falla: `publicar` la pasa como parámetro a una variable de la transacción.
+        return sql.SQL("left(encode(sha256(convert_to(current_setting('plataforma.sal') || ':' || btrim({}), "
+                       "'UTF8')), 'hex'), 16)").format(campo)
+    if tratamiento == "enmascarar":
+        return sql.SQL("CASE WHEN {c} IS NULL THEN NULL WHEN length(btrim({c})) <= 4 THEN '***' "
+                       "ELSE '***' || right(btrim({c}), 3) END").format(c=campo)
     funcion = {"numeric": "a_numero", "datetime": "a_fecha", "boolean": "a_booleano"}.get(tipo)
     if funcion:
         return sql.SQL("meta.{}({})").format(sql.Identifier(funcion), campo)
@@ -137,6 +160,8 @@ def publicar(engine: Engine, spec: SourceSpec, orden: Sequence[str] = ()) -> Pub
     todavía o porque un modelo dbt se encarga de ella. `orden` conserva el orden original de las
     columnas (jsonb no lo guarda)."""
     tabla = f"{CAPA}.{spec.name}"
+    if not spec.enabled:          # una fuente retirada no vuelve a publicarse, ni con «Actualizar datos»
+        return None
     with engine.begin() as conn:
         duenio = conn.execute(text("SELECT construida_por FROM meta.construcciones WHERE tabla = :t"),
                               {"t": tabla}).scalar()
@@ -155,7 +180,9 @@ def publicar(engine: Engine, spec: SourceSpec, orden: Sequence[str] = ()) -> Pub
 
         usados = set(METADATOS)
         nombres = {c: nombre_columna(spec.column_names.get(c) or c, usados) for c in claves}
-        columnas = [sql.SQL("{} AS {}").format(_expresion(c, tipos[c]), sql.Identifier(nombres[c])) for c in claves]
+        gobierno = spec.governance
+        columnas = [sql.SQL("{} AS {}").format(_expresion(c, tipos[c], gobierno.tratamiento(c)),
+                                               sql.Identifier(nombres[c])) for c in claves]
         columnas += [sql.SQL("_loaded_at AS cargado_en"), sql.SQL("_run_id AS id_carga")]
 
         nueva = sql.Identifier(f"_nueva_{spec.name}"[:63])
@@ -163,6 +190,8 @@ def publicar(engine: Engine, spec: SourceSpec, orden: Sequence[str] = ()) -> Pub
         titulo = spec.title or spec.name.replace("_", " ").capitalize()
         # cursor del driver con composición de psycopg: claves y textos van escapados como literales
         cur = conn.connection.driver_connection.cursor()
+        if any(gobierno.tratamiento(c) == "seudonimizar" for c in claves):
+            cur.execute("SELECT set_config('plataforma.sal', %s, true)", (_sal(),))
         cur.execute(sql.SQL("DROP TABLE IF EXISTS {}.{}").format(sql.Identifier(CAPA), nueva))
         cur.execute(sql.SQL("CREATE TABLE {}.{} AS SELECT {} FROM ({}) s").format(
             sql.Identifier(CAPA), nueva, sql.SQL(", ").join(columnas), _seleccion(spec)))
@@ -173,9 +202,12 @@ def publicar(engine: Engine, spec: SourceSpec, orden: Sequence[str] = ()) -> Pub
             sql.Identifier(CAPA), nueva, sql.Literal(f"{titulo}\n{spec.description}")))
         descripciones = spec.metadata.column_descriptions
         comentarios = {}
+        avisos = {"seudonimizar": "Dato personal seudonimizado: cada valor es un código estable. No es anonimización.",
+                  "enmascarar": "Dato personal enmascarado: solo se ven los últimos 3 caracteres."}
         for c in claves:
             original = f"Nombre original en la fuente: {c}" if nombres[c] != c else ""
-            if texto := " ".join(p for p in ((descripciones.get(c) or "").strip(), original) if p):
+            partes = ((descripciones.get(c) or "").strip(), avisos.get(gobierno.tratamiento(c), ""), original)
+            if texto := " ".join(p for p in partes if p):
                 comentarios[nombres[c]] = texto
         comentarios |= {"cargado_en": "Momento en que la plataforma cargó el registro.",
                         "id_carga": "Carga que trajo el registro (trazabilidad)."}

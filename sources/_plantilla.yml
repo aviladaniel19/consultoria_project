@@ -10,7 +10,7 @@ title: Mi fuente                 # opcional, título que muestra el catálogo we
 description: Qué contiene y para qué sirve
 owner: daniel                    # opcional
 tags: [tema, pais]               # opcional, sirve para buscar en el catálogo
-enabled: true                    # false = se valida pero no se ejecuta
+enabled: true                    # false = retirada: no se carga con --all ni se publica
 schedule: "0 6 * * *"            # opcional, informativo para el orquestador
 
 # --- Tipo de fuente (obligatorio): rest | file --------------------------------
@@ -74,6 +74,18 @@ primary_key: [id]                # dbt la usa para deduplicar en la capa estanda
 #   license: CC BY-SA 4.0
 #   column_descriptions:
 #     valor: Valor del contrato en pesos colombianos
+
+# --- Gobernanza (opcional; ver docs/gobernanza.md; la web lo escribe por ti) ---
+# owner (arriba) es el responsable del dato
+# governance:
+#   steward: Equipo de datos           # custodio técnico: quien mantiene la carga
+#   purpose: Docencia e investigación  # finalidad del tratamiento (Ley 1581)
+#   legal_basis: Datos abiertos (Ley 1712 de 2014)
+#   classification: publica            # publica | clasificada | reservada (Ley 1712)
+#   retention_months: 60               # meses que se conserva el dato original
+#   columns:                           # por nombre en la fuente
+#     cedula: {classification: personal, treatment: seudonimizar}   # necesita PLATAFORMA_SAL_SEUDONIMOS
+#     celular: {classification: personal, treatment: enmascarar}    # deja ver los últimos 3 caracteres
 
 # --- Contrato de datos (opcional) ---------------------------------------------
 contract:

@@ -191,3 +191,20 @@ BEGIN
 EXCEPTION WHEN others THEN
     RETURN NULL;
 END $$;
+
+-- Lo único de meta que lee un usuario de crear-lector: los datasets que ya puede consultar, sin perfiles,
+-- errores de carga ni configuración. Los privilegios se evalúan con el usuario que consulta la vista.
+CREATE OR REPLACE VIEW meta.v_catalogo AS
+SELECT s.name, s.description, s.tags, s.type, s.enabled,
+       r.status AS last_status, r.finished_at AS last_run, r.records_loaded,
+       v.version AS schema_version, c.columnas AS published_columns
+FROM meta.sources s
+LEFT JOIN meta.construcciones c ON c.tabla = 'estandarizado.' || s.name
+LEFT JOIN LATERAL (
+    SELECT status, finished_at, records_loaded FROM meta.runs
+    WHERE source_name = s.name ORDER BY started_at DESC LIMIT 1
+) r ON true
+LEFT JOIN LATERAL (
+    SELECT max(version) AS version FROM meta.schema_versions WHERE source_name = s.name
+) v ON true
+WHERE has_table_privilege(to_regclass('estandarizado.' || quote_ident(s.name)), 'SELECT');

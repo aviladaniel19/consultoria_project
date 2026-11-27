@@ -11,8 +11,8 @@ import pandas as pd
 from pandas.api import types as pdt
 
 from ..modelos import Hallazgo, MetadatosDCAT
-from ..util import MUESTRA_PATRONES, en_columna, hallazgo, palabras, textos
-from .metadatos import DOMINIOS_PERSONALES
+from ..util import MUESTRA_PATRONES, en_columna, hallazgo, palabras, sin_tildes, textos
+from .metadatos import DOMINIOS_PERSONALES, INSTITUCION
 
 CORREO = re.compile(r"^[\w.+-]+@([\w-]+\.)+[a-z]{2,}$", re.IGNORECASE)
 CELULAR = re.compile(r"^(\+?57[\s-]?)?3\d{2}[\s-]?\d{3}[\s-]?\d{4}$")
@@ -25,8 +25,27 @@ NOMBRES_TELEFONO = {"telefono", "celular", "movil", "whatsapp", "tel"}
 NOMBRES_PERSONA = {"apellido", "apellidos", "nombres"}
 NOMBRES_PERSONA_COMPUESTOS = ({"nombre", "completo"}, {"primer", "nombre"}, {"nombre", "contratista"},
                               {"nombre", "titular"}, {"nombre", "beneficiario"}, {"nombre", "cliente"},
-                              {"fecha", "nacimiento"})
+                              {"fecha", "nacimiento"}, {"nombre", "usuario"}, {"nombre", "funcionario"},
+                              {"nombre", "empleado"}, {"nombre", "asesor"})
+# Cargos que, como nombre de columna, suelen traer el nombre de quien atendió el caso
+NOMBRES_CARGO = {"front", "usuario", "abogado", "abogada", "analista", "asesor", "asesora", "funcionario",
+                 "funcionaria", "gestor", "gestora", "empleado", "empleada", "vendedor", "vendedora", "supervisor",
+                 "supervisora", "ejecutivo", "ejecutiva"}
+NO_ES_PERSONA = {"tipo", "estado", "cantidad", "total", "numero", "codigo", "id", "fecha", "dias", "area"}
+LETRAS = re.compile(r".*[^\W\d_]{2}")
 UMBRAL = 0.5     # proporción de valores que deben coincidir para marcar la columna
+
+
+def persona_por_nombre(columna: object) -> bool:
+    """El nombre de la columna dice que trae nombres de personas, incluidos los funcionarios."""
+    n = palabras(columna)
+    return bool(n & NOMBRES_PERSONA) or any(par <= n for par in NOMBRES_PERSONA_COMPUESTOS) \
+        or bool(n & NOMBRES_CARGO and not n & NO_ES_PERSONA)
+
+
+def sospechosa_por_nombre(columna: object) -> bool:
+    """Para proteger estadísticas alcanza con el nombre: aquí es preferible un falso positivo."""
+    return persona_por_nombre(columna) or bool(palabras(columna) & (NOMBRES_CEDULA | NOMBRES_TELEFONO))
 
 
 def proporcion(s: pd.Series, patron: re.Pattern[str]) -> float:
@@ -72,6 +91,9 @@ def datos_personales(df: pd.DataFrame, m: MetadatosDCAT) -> list[Hallazgo]:
             agregar(c, "direcciones exactas", t)
         elif nombre & NOMBRES_PERSONA or any(par <= nombre for par in NOMBRES_PERSONA_COMPUESTOS):
             agregar(c, "nombres u otros datos de personas naturales (por el nombre de la columna)", 1.0)
+        elif persona_por_nombre(c) and tasa(LETRAS) >= UMBRAL \
+                and valores.map(lambda x: bool(INSTITUCION.search(sin_tildes(x)))).mean() < UMBRAL:
+            agregar(c, "nombres de funcionarios u otras personas (por el nombre de la columna)", 1.0)
     return out
 
 

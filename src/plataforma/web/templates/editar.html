@@ -81,6 +81,61 @@
   {% endif %}
 </section>
 
+{# --------------------------------------------------------------- gobernanza #}
+<section class="seccion-edicion" id="gobernanza">
+  <h2>Gobernanza</h2>
+  {% if error and donde == "gobernanza" %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+  {% set gv = spec.governance %}
+  {% set v = gobierno %}
+  <form method="post" action="/fuentes/{{ spec.name }}/gobernanza" class="formulario">
+    <p class="tenue nota">Quién responde por los datos, para qué se publican y cómo se tratan los datos personales
+      (Ley 1581 de 2012). Seudonimizar cambia cada valor por un código estable que sirve para cruzar tablas (no es anonimización: otra copia del dato permite revertirlo);
+      enmascarar deja ver solo los últimos 3 caracteres. El dato original queda guardado en la capa de origen, que no se publica.</p>
+    <div class="campos-fila">
+      <label>Responsable del dato <input class="campo" name="owner" maxlength="500" value="{{ v.owner if v else (spec.owner or '') }}" placeholder="Persona o dependencia que responde por los datos"></label>
+      <label>Custodio técnico <input class="campo" name="steward" maxlength="500" value="{{ v.steward if v else (gv.steward or '') }}" placeholder="Quien mantiene la carga"></label>
+      <label>Clasificación (Ley 1712)
+        <select name="classification">
+          {% for clave, etiqueta in CLASIFICACIONES.items() %}<option value="{{ clave }}" {% if (v.classification if v else gv.classification) == clave %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Retención del original (meses) <input class="campo" name="retention_months" inputmode="numeric" pattern="[0-9]*" value="{{ v.retention_months if v else (gv.retention_months or '') }}" placeholder="Vacío: sin límite"></label>
+    </div>
+    <label>Finalidad <textarea class="campo" name="purpose" rows="2" maxlength="500" placeholder="Ej.: Docencia e investigación de la Facultad de Estadística">{{ v.purpose if v else (gv.purpose or '') }}</textarea></label>
+    <label>Base legal <textarea class="campo" name="legal_basis" rows="2" maxlength="500" placeholder="Ej.: Datos abiertos publicados por la entidad (Ley 1712 de 2014); autorización del titular">{{ v.legal_basis if v else (gv.legal_basis or '') }}</textarea></label>
+    {% if not hay_sal %}
+    <p class="aviso-info">Para seudonimizar falta la clave <span class="mono">PLATAFORMA_SAL_SEUDONIMOS</span> en el archivo
+      <span class="mono">.env</span> (ver README). Mientras tanto puedes enmascarar.</p>
+    {% endif %}
+    <div class="tabla-scroll" role="region" tabindex="0" aria-label="Política de cada columna">
+      <table class="tabla-edicion">
+        <thead><tr><th scope="col">Columna</th><th scope="col">Naturaleza (Ley 1581)</th><th scope="col">Cómo se publica</th></tr></thead>
+        <tbody>
+          {% for c in politicas %}
+          <tr>
+            <td><input type="hidden" name="gcol" value="{{ c.origen }}"><span class="mono">{{ c.publicada }}</span>
+              <span class="etiquetas-col">
+                {% if c.personal %}<span class="chip error" title="La evaluación de MinTIC detectó datos personales (ERR018)">Datos personales</span>{% endif %}
+                {% if c.sugerida %}<span class="chip aviso" title="Se propone porque se detectaron datos personales">Sugerido</span>{% endif %}
+              </span></td>
+            <td><select name="gnat" aria-label="Naturaleza de {{ c.publicada }}">
+              {% for clave, etiqueta in NATURALEZAS.items() %}<option value="{{ clave }}" {% if c.naturaleza == clave %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}
+            </select></td>
+            <td><select name="gtrat" aria-label="Cómo se publica {{ c.publicada }}">
+              {% for clave, etiqueta in TRATAMIENTOS.items() %}<option value="{{ clave }}" {% if c.tratamiento == clave %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}
+            </select></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="botonera">
+      <button class="btn primario" type="submit">Guardar y publicar de nuevo {{ icono("flecha") }}</button>
+      <a class="btn" href="/datos/{{ f.capa }}/{{ f.nombre }}">Cancelar</a>
+    </div>
+  </form>
+</section>
+
 {# ---------------------------------------------------------------- registros #}
 <section class="seccion-edicion" id="registros">
   <h2>Agregar registros</h2>

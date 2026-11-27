@@ -80,3 +80,4 @@ preview_columns:
 - DIAS EN PROCESO
 - RANGO DIAS EN PROCESO TOTAL
 - IND DE GESTIÓN PROCESO
+enabled: false

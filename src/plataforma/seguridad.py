@@ -3,6 +3,7 @@
 - `url_no_permitida`: evita que una API conectada desde la web apunte a la red interna
   (SSRF): la base de datos, servicios del servidor o metadatos de la nube.
 - `Limitador`: frena los intentos de adivinar claves, por dirección IP.
+- `peticion_no_permitida`: rechaza escrituras desde otro sitio (CSRF) y, sin ingreso, otros nombres de servidor.
 """
 from __future__ import annotations
 
@@ -11,9 +12,10 @@ import socket
 import threading
 import time
 from collections import defaultdict, deque
+from collections.abc import Mapping
 from urllib.parse import urlsplit
 
-from .config import get_settings
+from .config import acceso_abierto, get_settings
 
 
 def url_no_permitida(url: str) -> str | None:
@@ -36,6 +38,34 @@ def url_no_permitida(url: str) -> str | None:
         if not ip.is_global:
             return (f"«{partes.hostname}» apunta a una dirección interna ({ip}). Por seguridad solo se "
                     "conectan APIs públicas; para APIs internas, activa PLATAFORMA_PERMITIR_REDES_PRIVADAS.")
+    return None
+
+
+HOSTS_LOCALES = {"localhost", "127.0.0.1", "::1"}
+METODOS_LECTURA = {"GET", "HEAD", "OPTIONS"}
+GET_QUE_CAMBIAN = ("/cargar/cancelar/",)     # enlaces que modifican algo aunque sean GET
+
+
+def peticion_no_permitida(metodo: str, ruta: str, cabeceras: Mapping[str, str]) -> str | None:
+    """Motivo para rechazar la petición, o None.
+
+    Sin ingreso (modo local) solo vale localhost: así un dominio ajeno que resuelva a 127.0.0.1 no entra.
+    Una escritura que el navegador marca como de otro sitio se rechaza siempre. Los clientes que no son
+    navegadores (curl, R, Python) no envían esas cabeceras y siguen funcionando.
+    """
+    host = cabeceras.get("host", "")
+    try:
+        if acceso_abierto() and urlsplit(f"//{host}").hostname not in HOSTS_LOCALES:
+            return "El modo local solo atiende en localhost. Para otro nombre de servidor configura claves."
+        escribe = metodo not in METODOS_LECTURA
+        if not escribe and not ruta.startswith(GET_QUE_CAMBIAN):
+            return None
+        sitio = cabeceras.get("sec-fetch-site")
+        origen = cabeceras.get("origin")
+        if sitio in ("cross-site", "same-site") or (origen is not None and urlsplit(origen).netloc != host):
+            return "La petición viene de otro sitio y no se permite."
+    except ValueError:
+        return "Las cabeceras de la petición no son válidas."
     return None
 
 

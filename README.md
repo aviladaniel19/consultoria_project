@@ -54,25 +54,25 @@ Los proyectos de proyección social suelen reportar cifras de impacto, sin que s
 la cifra, la plataforma lo dice así.
 
 ## 2. Objetivos y alcance
-
-**Objetivo general.** Estimar qué proporción de las afirmaciones cuantitativas de impacto de los proyectos de
-proyección social del piloto puede sustentarse con datos estructurados, y establecer si un asistente de IA
-apoya esa verificación con un acuerdo aceptable frente a evaluadores humanos.
-
+ 
+**Objetivo general.** Medir cuántas de las cifras de impacto que reportan los proyectos de proyección social
+del piloto se pueden respaldar con datos en tablas, y comprobar si un asistente de IA llega a veredictos
+suficientemente parecidos a los de evaluadores humanos.
+ 
 | | Objetivo específico | Evidencia |
 | --- | --- | --- |
-| **OE1** | Caracterizar los indicadores de los tres proyectos nodo y preparar sus datos tabulares con el protocolo de limpieza | Ficha técnica por indicador; proporción que cumple cada requisito (definición, fórmula, línea base, meta, fuente); proporción de conjuntos de datos que pasa el contrato de calidad |
-| **OE2** | Construir un patrón de referencia humano: al menos 150 afirmaciones cuantitativas de impacto, clasificadas por dos evaluadores independientes como *sustentada*, *parcialmente sustentada*, *no sustentada* o *no verificable con los datos disponibles* | Protocolo, base de afirmaciones con veredicto de consenso y kappa de Cohen ≥ 0,61 |
-| **OE3** | Estimar la proporción de afirmaciones cuantitativas sustentadas por proyecto y por tipo de afirmación | Proporciones con intervalos de Wilson del 95 % |
-| **OE4** | Medir el acuerdo entre el veredicto de un asistente de IA y el veredicto humano de OE2 | Kappa de Cohen con intervalo bootstrap del 95 %, matriz de confusión y proporción de sugerencias que citan una fuente inexistente o que no respalda lo dicho |
-
-**Dentro del alcance:** los tres proyectos nodo del piloto (periodo 2027-1) como fuentes de datos; la base con
+| **OE1** | Describir los indicadores de los tres proyectos nodo y limpiar sus datos con el protocolo de la plataforma | Una ficha por indicador; porcentaje de indicadores que tiene definición, fórmula, línea base, meta y fuente; porcentaje de bases que pasa las reglas de calidad |
+| **OE2** | Crear una base de referencia con al menos 150 afirmaciones de impacto, clasificadas por dos evaluadores por separado como *sustentada*, *parcialmente sustentada*, *no sustentada* o *no verificable con los datos disponibles* | Protocolo de clasificación, base de afirmaciones con el veredicto acordado y acuerdo entre evaluadores (kappa de Cohen) de al menos 0,61 |
+| **OE3** | Calcular qué porcentaje de las afirmaciones está respaldado por los datos, por proyecto y por tipo de afirmación | Porcentajes con intervalos de confianza del 95 % (método de Wilson) |
+| **OE4** | Comparar los veredictos de un asistente de IA con los veredictos humanos de OE2 | Acuerdo con los humanos (kappa de Cohen, con intervalo bootstrap del 95 %), matriz de confusión y porcentaje de respuestas que citan una fuente inexistente o que no respalda lo dicho |
+ 
+**Dentro del alcance:** los tres proyectos nodo del piloto, como fuentes de datos; la base con
 trazabilidad; la preparación de datos tabulares; las afirmaciones cuantitativas.
-
-**Fuera del alcance** (queda en el proyecto sombrilla o en la fase 2): la red completa y multicampus, el
+ 
+**Fuera del alcance** (queda en la fase 2): la red completa y multi campus, el
 tablero institucional con alertas, los talleres y las mediciones PRE y POST, y las afirmaciones cuya
 evidencia es texto, foto o audio.
-
+ 
 Los resultados describen solo a los proyectos que cumplen la primera columna de la tabla anterior. No se
 generalizan a todos los proyectos de proyección social de la universidad.
 

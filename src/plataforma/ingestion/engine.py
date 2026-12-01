@@ -111,7 +111,7 @@ def _anotar_cargue(engine: Engine, result: RunResult) -> None:
     try:
         with engine.begin() as conn:
             catalog.agregar_nota(conn, result.published, "cargue", " ".join(partes), "Plataforma", automatica=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.exception("no se pudo anotar el cargue de %s en la bitácora", result.source)
 
 
@@ -289,7 +289,7 @@ def run_source(engine: Engine, spec: SourceSpec, client: httpx.Client | None = N
         if publish and result.status in publicacion.APROBADAS:
             _publicar(engine, spec, records, result, calidad_antes)
         return result
-    except Exception as e:  # noqa: BLE001 — cualquier falla queda registrada en el catálogo
+    except Exception as e:
         log.error("falló la ingesta de %s: %s", spec.name, e)
         log.debug("detalle", exc_info=True)
         result.status, result.error = "failed", f"{type(e).__name__}: {e}"

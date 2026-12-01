@@ -10,6 +10,7 @@ import os
 import pandas as pd
 import pytest
 import yaml
+from cuentas import Cuenta, crear_cuenta
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, make_url, text
@@ -30,6 +31,16 @@ URL_DB = os.environ.get("PLATAFORMA_TEST_DATABASE_URL")
 con_base = pytest.mark.skipif(not URL_DB, reason="define PLATAFORMA_TEST_DATABASE_URL")
 
 LECTOR, CLAVE = "lector_fugas", "clave-de-prueba"
+# Las cuentas de la web y la API: una estudiante con permiso de API y un administrador. Las crea el fixture `publicado`
+# con los textos legales ya aceptados; sin eso la web redirige a /aceptar y la prueba dejaría de revisar las páginas.
+CUENTAS: dict[str, Cuenta] = {}
+
+
+def cliente(quien: str) -> TestClient:
+    c = CUENTAS[quien]
+    return TestClient(app, cookies=c.cookies, headers=c.cabeceras, raise_server_exceptions=False)
+
+
 CEDULAS = (900000101, 900000203, 900000307)
 CELULARES = ("3000000411", "3000000522", "3000000633")
 A_MANO = ("900000409", "3000000744")
@@ -68,11 +79,10 @@ def test_no_confunde_otras_columnas_con_nombres(columna, valores):
 
 def test_sin_configuracion_de_acceso_el_servicio_queda_cerrado(monkeypatch):
     s = get_settings()
-    monkeypatch.setattr(s, "api_keys", "")
-    monkeypatch.setattr(s, "admin_keys", "")
-    if hasattr(s, "acceso"):
-        monkeypatch.setattr(s, "acceso", "claves")
+    monkeypatch.setattr(s, "acceso", type(s).model_fields["acceso"].default)       # el valor por defecto: cuentas
+    monkeypatch.setattr(s, "api_keys", "clave-compartida")                          # ya no abre nada
     cli = TestClient(app, raise_server_exceptions=False)
+    assert cli.get("/datasets", headers={"X-API-Key": "clave-compartida"}).status_code == 401
     assert cli.get("/datasets").status_code == 401
     assert cli.get("/cargar", follow_redirects=False).status_code == 303
 
@@ -100,7 +110,7 @@ def publicado(monkeypatch, tmp_path):
     from pydantic import SecretStr
 
     s = get_settings()
-    for campo, valor in (("database_url", URL_DB), ("api_keys", "k-lector"), ("admin_keys", "k-admin"),
+    for campo, valor in (("database_url", URL_DB), ("acceso", "usuarios"),
                          ("sal_seudonimos", SecretStr("sal-de-prueba-fugas")), ("sources_dir", tmp_path),
                          ("landing_dir", tmp_path)):
         monkeypatch.setattr(s, campo, valor)
@@ -108,8 +118,11 @@ def publicado(monkeypatch, tmp_path):
     intentos_clave.reiniciar()
     eng = create_engine(URL_DB)
     with eng.begin() as c:
-        c.execute(text("DROP SCHEMA IF EXISTS origen, estandarizado, analitico, meta CASCADE"))
+        c.execute(text("DROP SCHEMA IF EXISTS origen, estandarizado, analitico, meta, acceso CASCADE"))
     bootstrap(eng)
+    CUENTAS.clear()
+    CUENTAS["lector"] = crear_cuenta(eng, "estudiante@prueba.example", "usuario", ("api",), "estudiante")
+    CUENTAS["admin"] = crear_cuenta(eng, "admin@prueba.example", "admin")
     r = run_source(eng, SPEC, records=REGISTROS)
     assert r.status.startswith("success") and r.publish_error is None
     otros_caminos(eng, tmp_path)
@@ -130,7 +143,7 @@ def otros_caminos(engine, carpeta):
 
     datos = SPEC.model_dump(mode="json", exclude_unset=True)
     (carpeta / f"{SPEC.name}.yml").write_text(yaml.safe_dump(datos), encoding="utf-8")
-    r = TestClient(app).post(f"/fuentes/{SPEC.name}/filas", follow_redirects=False, cookies={"pd_clave": "k-admin"},
+    r = TestClient(app).post(f"/fuentes/{SPEC.name}/filas", follow_redirects=False, cookies=CUENTAS["admin"].cookies,
                              data={"v__cedula": A_MANO[0], "v__celular": A_MANO[1], "v__ciudad": "Tunja", "v__monto": "20"})
     assert r.status_code == 303
     tareas.esperar(SPEC.name)
@@ -162,7 +175,8 @@ def direcciones(engine):
         if ruta == "/salir":
             continue
         for p, v in (("{name}", SPEC.name), ("{nombre}", SPEC.name), ("{layer}", "estandarizado"),
-                     ("{capa}", "estandarizado"), ("{nota_id}", nota)):
+                     ("{capa}", "estandarizado"), ("{nota_id}", nota), ("{token}", "enlace-que-no-existe"),
+                     ("{sesion}", "sesion-que-no-existe")):
             ruta = ruta.replace(p, v)
         if "{run_id}" in ruta:
             yield from (ruta.replace("{run_id}", r) for r in corridas)
@@ -176,13 +190,38 @@ def direcciones(engine):
 
 
 @con_base
-@pytest.mark.parametrize("clave", ["k-lector", "k-admin"])
-def test_ninguna_respuesta_de_web_ni_api_trae_un_valor_protegido(publicado, clave):
-    cli = TestClient(app, cookies={"pd_clave": clave}, headers={"X-API-Key": clave}, raise_server_exceptions=False)
+@pytest.mark.parametrize("quien", ["lector", "admin"])
+def test_ninguna_respuesta_de_web_ni_api_trae_un_valor_protegido(publicado, quien):
+    cli = cliente(quien)
     urls = list(direcciones(publicado))
     assert len(urls) > 25
     fugas = {u: f for u in urls if (f := filtrados(cli.get(u).text))}
     assert fugas == {}
+
+
+@con_base
+@pytest.mark.parametrize("quien", ["lector", "admin"])
+def test_ninguna_respuesta_trae_contrasenas_codigos_ni_claves(publicado, quien):
+    with publicado.connect() as c:
+        huellas = list(c.execute(text("SELECT clave_huella FROM acceso.usuarios")).scalars())
+    secretos = [*huellas, "scrypt$", *(x.token for x in CUENTAS.values()), *(x.api for x in CUENTAS.values() if x.api)]
+    cli = cliente(quien)
+    fugas = {}
+    for u in direcciones(publicado):
+        cuerpo = cli.get(u).text
+        if f := [s[:10] for s in secretos if s in cuerpo]:
+            fugas[u] = f
+    assert fugas == {}
+
+
+@con_base
+def test_la_base_guarda_solo_huellas_de_codigos_y_claves(publicado):
+    with publicado.connect() as c:
+        volcado = "\n".join(c.execute(text("SELECT t::text FROM acceso.sesiones t")).scalars())
+        volcado += "\n".join(c.execute(text("SELECT t::text FROM acceso.claves_api t")).scalars())
+        volcado += "\n".join(c.execute(text("SELECT t::text FROM acceso.auditoria t")).scalars())
+    for x in CUENTAS.values():
+        assert x.token not in volcado and (x.api is None or x.api not in volcado)
 
 
 @con_base
@@ -194,7 +233,7 @@ def test_un_lector_sql_no_lee_valores_protegidos(publicado):
             SELECT quote_ident(n.nspname) || '.' || quote_ident(r.relname)
             FROM pg_class r JOIN pg_namespace n ON n.oid = r.relnamespace
             WHERE r.relkind IN ('r', 'v', 'm', 'p')
-              AND n.nspname IN ('origen', 'estandarizado', 'analitico', 'meta', 'public')
+              AND n.nspname IN ('origen', 'estandarizado', 'analitico', 'meta', 'acceso', 'public')
               AND has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(r.oid, 'SELECT')""")).scalars().all()
         for t in legibles:
             cuerpo = "\n".join(c.execute(text(f"SELECT t::text FROM {t} t")).scalars())
@@ -204,6 +243,7 @@ def test_un_lector_sql_no_lee_valores_protegidos(publicado):
     assert "estandarizado.fuga_clientes" in legibles
     assert fugas == {}
     assert [t for t in legibles if t.startswith("meta.")] == ["meta.v_catalogo"]
+    assert [t for t in legibles if t.startswith("acceso.")] == []          # ni cuentas, ni sesiones, ni claves
 
 
 @con_base
@@ -252,8 +292,8 @@ def test_los_perfiles_viejos_se_ocultan_al_leerlos(publicado):
         c.execute(text("UPDATE meta.column_profiles SET min_value = :a, max_value = :b, p50 = :m "
                        "WHERE column_name = 'cedula'"),
                   {"a": str(CEDULAS[0]), "b": str(CEDULAS[2]), "m": CEDULAS[1]})
-    for clave in ("k-lector", "k-admin"):
-        cli = TestClient(app, cookies={"pd_clave": clave}, headers={"X-API-Key": clave}, raise_server_exceptions=False)
+    for quien in ("lector", "admin"):
+        cli = cliente(quien)
         for u in (f"/sources/{SPEC.name}", f"/sources/{SPEC.name}/profile-history/cedula", "/salud"):
             assert filtrados(cli.get(u).text) == [], u
 
@@ -261,9 +301,9 @@ def test_los_perfiles_viejos_se_ocultan_al_leerlos(publicado):
 @con_base
 def test_los_perfiles_son_solo_para_administracion(publicado):
     ruta = f"/sources/{SPEC.name}/profile-history/monto"
-    assert TestClient(app).get(ruta, headers={"X-API-Key": "k-lector"}).status_code == 403
-    assert TestClient(app).get(ruta, headers={"X-API-Key": "k-admin"}).status_code == 200
-    lector = TestClient(app).get(f"/sources/{SPEC.name}", headers={"X-API-Key": "k-lector"}).json()
+    assert TestClient(app).get(ruta, headers=CUENTAS["lector"].cabeceras).status_code == 403
+    assert TestClient(app).get(ruta, headers=CUENTAS["admin"].cabeceras).status_code == 200
+    lector = TestClient(app).get(f"/sources/{SPEC.name}", headers=CUENTAS["lector"].cabeceras).json()
     assert lector["last_profile"] == []
 
 

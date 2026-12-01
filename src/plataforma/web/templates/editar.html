@@ -89,11 +89,12 @@
   {% set v = gobierno %}
   <form method="post" action="/fuentes/{{ spec.name }}/gobernanza" class="formulario">
     <p class="tenue nota">Quién responde por los datos, para qué se publican y cómo se tratan los datos personales
-      (Ley 1581 de 2012). Seudonimizar cambia cada valor por un código estable que sirve para cruzar tablas (no es anonimización: otra copia del dato permite revertirlo);
+      (Ley 1581 de 2012). Registra dependencias o cargos en el responsable y el custodio, no nombres de personas: estos
+      campos los ven todas las personas con acceso, y un nombre propio solo debe ir con conocimiento de su titular. Seudonimizar cambia cada valor por un código estable que sirve para cruzar tablas (no es anonimización: otra copia del dato permite revertirlo);
       enmascarar deja ver solo los últimos 3 caracteres. El dato original queda guardado en la capa de origen, que no se publica.</p>
     <div class="campos-fila">
-      <label>Responsable del dato <input class="campo" name="owner" maxlength="500" value="{{ v.owner if v else (spec.owner or '') }}" placeholder="Persona o dependencia que responde por los datos"></label>
-      <label>Custodio técnico <input class="campo" name="steward" maxlength="500" value="{{ v.steward if v else (gv.steward or '') }}" placeholder="Quien mantiene la carga"></label>
+      <label>Responsable del dato <input class="campo" name="owner" maxlength="500" value="{{ v.owner if v else (spec.owner or '') }}" placeholder="Dependencia o cargo que responde por los datos"></label>
+      <label>Custodio técnico <input class="campo" name="steward" maxlength="500" value="{{ v.steward if v else (gv.steward or '') }}" placeholder="Dependencia o cargo que mantiene la carga"></label>
       <label>Clasificación (Ley 1712)
         <select name="classification">
           {% for clave, etiqueta in CLASIFICACIONES.items() %}<option value="{{ clave }}" {% if (v.classification if v else gv.classification) == clave %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}
@@ -140,6 +141,7 @@
 <section class="seccion-edicion" id="registros">
   <h2>Agregar registros</h2>
   {% if error and donde in ("registros", "mas") %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+  {% include "_aviso_terceros.html" %}
   <div class="dos-columnas">
     <form class="opcion-carga formulario" method="post" action="/fuentes/{{ spec.name }}/registros/archivo" enctype="multipart/form-data">
       <div class="encabezado">

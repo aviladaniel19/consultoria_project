@@ -16,6 +16,8 @@
 
 {% if error %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
 
+{% include "_aviso_terceros.html" %}
+
 <form class="formulario filtros" method="post" action="/fuentes/{{ spec.name }}/filas">
   <div class="campos-fila">
     {% for c in campos %}

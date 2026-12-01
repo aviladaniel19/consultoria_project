@@ -34,8 +34,9 @@ from ..registry.models import SLUG, FileConnection, SourceSpec
 from ..seguridad import url_no_permitida
 from ..storage import catalog
 from ..storage.db import get_engine, quote_ident
-from . import tareas
-from .rutas import COLOMBIA, es_htmx, hay_sesion, puede_administrar, render, sesion
+from . import consentimiento, tareas
+from .consentimiento import Casillas
+from .rutas import COLOMBIA, SinPermiso, abrir_conexion, admin, es_htmx, hay_sesion, render  # noqa: F401
 
 router = APIRouter(include_in_schema=False)
 log = logging.getLogger(__name__)
@@ -53,15 +54,6 @@ CATEGORIAS = ["Agricultura y Desarrollo Rural", "Ambiente y Desarrollo Sostenibl
               "Transporte", "Vivienda, Ciudad y Territorio"]
 FRECUENCIAS = ["Diaria", "Semanal", "Quincenal", "Mensual", "Bimestral", "Trimestral", "Cuatrimestral", "Semestral",
                "Anual"]
-
-
-class SinPermiso(Exception):
-    pass
-
-
-def admin(request: Request, _sesion: bool = Depends(sesion)) -> None:
-    if not puede_administrar(request):
-        raise SinPermiso
 
 
 # -------------------------------------------------------------------- utilidades
@@ -312,10 +304,13 @@ def publicar(request: Request, nombre: str, llave: str = Form(""), obligatorias:
              cursor: str = Form(""), valor_inicial: str = Form(""), vista: list[str] = Form([]),
              col: list[str] = Form([]), desc: list[str] = Form([]), entidad: str = Form(""),
              correo: str = Form(""), categoria: str = Form(""), frecuencia: str = Form(""),
-             cobertura: str = Form(""), licencia: str = Form(""), _a: None = Depends(admin)):
+             cobertura: str = Form(""), licencia: str = Form(""), casillas: Casillas = Depends(),
+             _a: None = Depends(admin)):
     p = _pendiente(nombre)
     if p is None:
         return RedirectResponse("/cargar", 303)
+    if correo.strip() and not casillas.completas:      # el correo es el único dato personal de este formulario
+        return _render_revisar(request, p, consentimiento.FALTAN_CASILLAS, 400)
     descripciones = {c: d.strip() for c, d in zip(col, desc, strict=False) if d.strip()}
     # la licencia viene diligenciada por defecto: sola no cuenta como «el usuario llenó los metadatos»
     otros = {"publisher": entidad.strip(), "contact_email": correo.strip(), "category": categoria.strip(),
@@ -328,6 +323,10 @@ def publicar(request: Request, nombre: str, llave: str = Form(""), obligatorias:
     ruta = fuentes / f"{nombre}.yml"
     if ruta.exists():
         return _render_revisar(request, p, f"Ya existe la fuente «{nombre}».", 400)
+    if correo.strip():                                  # la prueba queda antes de guardar el dato
+        with abrir_conexion(request) as conn:
+            consentimiento.registrar(conn, request, "publicar.correo")
+            conn.commit()
     subido: str | None = None
     if p["tipo"] == "file" and almacen.activo():
         # el archivo se sube primero: la configuración nunca apunta a un objeto que no existe

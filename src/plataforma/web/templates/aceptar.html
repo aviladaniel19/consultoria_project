@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_legal.html" import casillas_consentimiento %}
+{% block titulo %}Aceptar los textos legales{% endblock %}
+{% block contenido %}
+{% set L = legal() %}
+<div class="caja-centro ancha">
+  <h1>Revisa y acepta los textos vigentes</h1>
+  <p class="tenue">Cambió una versión de los textos que regulan el uso de la plataforma, o todavía no has aceptado la
+    vigente. Para seguir necesitamos que la leas y la aceptes.</p>
+  <ul class="lista-cambios">
+    {% for d in L.documentos.values() if d.se_acepta %}
+    <li><a href="{{ d.ruta }}" target="_blank" rel="noopener">{{ d.titulo }}</a>, versión {{ d.version }}. <span class="tenue">Qué cambió: {{ d.cambios }}</span></li>
+    {% endfor %}
+  </ul>
+  {% if error %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="/aceptar">
+    <input type="hidden" name="siguiente" value="{{ siguiente }}">
+    {{ casillas_consentimiento("mantener tu sesión y dejar constancia de lo que aceptas") }}
+    <div class="botonera">
+      <button class="btn primario" type="submit">Aceptar y continuar</button>
+      <a class="btn" href="/salir">No acepto: cerrar sesión</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

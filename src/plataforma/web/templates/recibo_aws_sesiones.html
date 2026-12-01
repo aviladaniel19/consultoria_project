@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block titulo %}Recibo de AWS{% endblock %}
+{% block contenido %}
+<header class="encabezado">
+  <h1>Recibo de AWS</h1>
+  <p class="lead">Lo que la plataforma le pidió al emulador de S3 en cada sesión, valorado con las tarifas públicas de S3.
+    El emulador no cobra: es lo que costaría lo mismo en AWS real. Cada vez que el emulador arranca empieza una sesión nueva.</p>
+</header>
+
+{% if not emulador %}
+<div class="aviso-info" role="status">Ahora no hay un emulador configurado (<span class="mono">AWS_ENDPOINT_URL</span>), así que no se
+  anotan solicitudes nuevas. Para una prueba, enciéndelo con <span class="mono">iniciar.bat aws</span>. Abajo siguen las sesiones anteriores.</div>
+{% elif not actual %}
+<div class="alerta" role="alert">El emulador configurado en <span class="mono">{{ emulador }}</span> no responde. ¿Está encendido?</div>
+{% endif %}
+
+{% if sesiones %}
+<div class="tabla-scroll" role="region" tabindex="0" aria-label="Sesiones del emulador">
+  <table>
+    <thead><tr><th scope="col">Recibo</th><th scope="col">Inicio</th><th scope="col">Fin</th><th scope="col" class="n">Solicitudes</th>
+      <th scope="col" class="n">Total estimado</th><th scope="col">Conciliación con el log</th></tr></thead>
+    <tbody>
+    {% for s in sesiones %}
+      <tr>
+        <td><a class="mono" href="/recibo-aws/{{ s.id }}">N.º {{ s.id[:8] }}</a>{% if actual and actual.id == s.id %} <span class="chip ok">Actual</span>{% endif %}</td>
+        <td>{{ s.inicio | fecha }}</td>
+        <td>{% if s.en_curso %}<span class="chip capa">En curso</span>{% else %}{{ s.fin | fecha }}{% endif %}</td>
+        <td class="n">{{ num(s.solicitudes) }}</td>
+        <td class="n">{{ usd(s.total) }}</td>
+        <td>{% if s.coincide is none %}<span class="chip">Sin conciliar</span>{% elif s.coincide %}<span class="chip ok">Coinciden</span>{% else %}<span class="chip aviso">Con diferencias</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="vacio-grande"><b>Todavía no hay sesiones.</b>
+  <span>Con el emulador encendido, sube o actualiza un archivo desde «Cargar datos» y aquí aparecerá su recibo.</span></div>
+{% endif %}
+
+<section class="leyenda" aria-label="Cómo se calcula">
+  <b>Cómo se calcula</b>
+  <span>La plataforma anota cada solicitud que envía a S3: operación, archivo, bytes, quién la originó y la sesión del emulador.</span>
+  <span>Para comparar con lo que registró el emulador, ejecuta en el equipo donde corre Docker:
+    <span class="mono">plataforma recibo-aws conciliar</span>. Hazlo antes de recrear el emulador: su log se pierde al recrearlo.</span>
+  <span>Incluye solo S3, el único servicio de AWS que usa la plataforma. No incluye la base de datos ni el servidor.</span>
+</section>
+{% endblock %}

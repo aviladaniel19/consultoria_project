@@ -1,0 +1,18 @@
+{# Diseño común de los textos legales. Cada texto define `doc` (su versión) y su `cuerpo`. #}
+{% extends "base.html" %}
+{% block titulo %}{{ doc.titulo }}{% endblock %}
+{% block contenido %}
+<article class="documento-legal">
+  <header class="encabezado">
+    <h1>{{ doc.titulo }}</h1>
+    <p class="meta-legal">Versión <b>{{ doc.version }}</b> · vigente desde el día de su publicación ·
+      huella SHA-256 <span class="mono">{{ doc.sha256[:16] }}…</span></p>
+    <nav class="otros-textos" aria-label="Textos legales">
+      {% for d in legal().documentos.values() %}
+      <a href="{{ d.ruta }}" {% if d.clave == doc.clave %}aria-current="page"{% endif %}>{{ d.titulo }}</a>
+      {% endfor %}
+    </nav>
+  </header>
+  {% block cuerpo %}{% endblock %}
+</article>
+{% endblock %}

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_iconos.html" import icono %}
+{% from "_legal.html" import casillas_consentimiento %}
 {% block titulo %}Revisar {{ p.titulo }}{% endblock %}
 {% block contenido %}
 <nav class="miga" aria-label="Ruta"><a href="/cargar">Cargar datos</a><span aria-hidden="true">›</span><span>Revisar</span></nav>
@@ -81,13 +82,14 @@
     que vuelve a llegar actualiza la anterior en lugar de duplicarse. Las columnas <b>obligatorias</b> generan una
     advertencia de calidad cuando vienen vacías. <b>En la vista previa</b> solo aparecen las columnas marcadas;
     el explorador y las descargas siempre tienen todas.</p>
-  <details class="metadatos-abiertos">
+  <details class="metadatos-abiertos" {% if error %}open{% endif %}>
     <summary>Metadatos para datos abiertos (opcional)</summary>
     <p class="tenue nota">Son los que exige el portal datos.gov.co. Sin ellos el dataset se publica igual, pero la
       evaluación de calidad según MinTIC los marca como faltantes.</p>
     <div class="fila-2 formulario">
       <label>Entidad productora <input class="campo" name="entidad" maxlength="200" placeholder="Ej.: Universidad Santo Tomás"></label>
-      <label>Correo institucional de contacto <input class="campo" type="email" name="correo" maxlength="200" placeholder="datos@entidad.gov.co"></label>
+      <label>Correo institucional de contacto <small class="tenue">(un buzón genérico, no tu correo personal; se publica con el dataset)</small>
+        <input class="campo" type="email" name="correo" maxlength="200" placeholder="datos@entidad.gov.co"></label>
       <label>Categoría o sector
         <select name="categoria"><option value="">Sin definir</option>{% for c in categorias %}<option>{{ c }}</option>{% endfor %}</select>
       </label>
@@ -97,6 +99,9 @@
       <label>Cobertura geográfica <input class="campo" name="cobertura" maxlength="200" placeholder="Nacional, Boyacá, Bogotá D.C.…"></label>
       <label>Licencia <input class="campo" name="licencia" maxlength="100" value="CC BY-SA 4.0"></label>
     </div>
+    <p class="tenue nota">Las dos casillas solo son obligatorias si escribes un correo de contacto, porque es el único
+      dato personal de este formulario.</p>
+    {{ casillas_consentimiento("publicar ese correo como contacto del dataset, visible para las personas con acceso a la plataforma", condicion="correo") }}
   </details>
   {% if p.tipo == "rest" %}
   <div class="fila-2 formulario">

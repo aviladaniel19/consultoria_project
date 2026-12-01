@@ -28,10 +28,14 @@ if not exist ".env" (
     echo  No existe .env: se crea a partir de .env.example
     copy /y ".env.example" ".env" >nul
 )
-findstr /r /c:"^PLATAFORMA_API_KEYS=..*" ".env" >nul
+findstr /r /c:"^PLATAFORMA_ACCESO=usuarios" ".env" >nul
 if errorlevel 1 (
-    echo  AVISO: sin claves en .env no se pide ingreso. El puerto solo se abre en este equipo.
-    echo         Usalo solo en tu equipo. Ver README, seccion API.
+    echo  AVISO: modo local, no se pide ingreso. El puerto solo se abre en este equipo.
+    echo         Para probar cuentas y roles pon PLATAFORMA_ACCESO=usuarios en .env. Ver README, seccion Cuentas.
+    echo.
+) else (
+    echo  Modo con cuentas. Si es la primera vez, crea el superadministrador:
+    echo     docker compose run --rm cli crear-superadmin --correo tu@correo --nombre "Tu nombre"
     echo.
 )
 
@@ -113,6 +117,10 @@ if "%MODO%"=="aws" (
     echo.
     echo  MODO AWS: los archivos que subas desde la web se guardan en el bucket plataforma-landing
     echo  del emulador. Para volver al disco local: iniciar.bat
+    echo.
+    echo  Recibo de AWS ...... http://localhost:8000/recibo-aws  lo que costaria cada sesion en AWS real
+    echo  Para compararlo con el log del emulador, antes de detenerlo o recrearlo:
+    echo     .venv\Scripts\plataforma recibo-aws conciliar
 ) else (
     echo.
     echo  MODO LOCAL: los archivos que subas se guardan en la carpeta data\landing.

@@ -1,0 +1,80 @@
+{% extends "legal_base.html" %}
+{% set L = legal() %}
+{% set doc = L.cookies %}
+{% set r = L.responsable %}
+{% block cuerpo %}
+<section id="resumen">
+  <h2>1. En resumen</h2>
+  <ul>
+    <li>La Plataforma usa <b>solo lo indispensable</b> para funcionar: una cookie de sesión, una cookie que recuerda que aceptaste
+      los textos legales y, si lo eliges, una preferencia de tema en el almacenamiento local de tu navegador.</li>
+    <li><b>No usamos</b> cookies ni herramientas de analítica, publicidad, redes sociales ni seguimiento, propias o de terceros.</li>
+    <li>Por eso <b>no te mostramos un aviso de cookies</b> ni te pedimos que las aceptes: ninguna lo requiere. Lo que sí
+      te pedimos, y registramos, es la aceptación de los Términos y de la Política de Privacidad al ingresar.</li>
+  </ul>
+</section>
+
+<section id="que-usamos">
+  <h2>2. Qué usamos exactamente</h2>
+  <div class="fichas-legales">
+    {% for a in L.almacenamiento %}
+    <article class="ficha-legal" aria-label="{{ a.nombre }}">
+      <header>
+        <b class="mono">{{ a.nombre }}</b>
+        <span class="chip">{{ "Cookie" if a.tipo == "cookie" else "Almacenamiento local" }}</span>
+        <span class="chip {{ 'ok' if a.categoria == 'necesaria' else '' }}">{{ {"necesaria": "Estrictamente necesaria", "preferencia": "Preferencia"}.get(a.categoria, a.categoria) }}</span>
+        <span class="chip {{ 'aviso' if a.requiere_consentimiento else 'ok' }}">{{ "Pide consentimiento" if a.requiere_consentimiento else "No pide consentimiento" }}</span>
+      </header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>{{ a.finalidad }}</dd>
+        <dt>Qué contiene</dt><dd>{{ a.contenido }}</dd>
+        <dt>Cuándo se crea</dt><dd>{{ a.cuando }}.</dd>
+        <dt>Duración</dt><dd>{{ a.duracion }}</dd>
+        <dt>Proveedor</dt><dd>{{ a.proveedor }}</dd>
+      </dl>
+    </article>
+    {% endfor %}
+  </div>
+  <p>Las cookies de sesión son <span class="mono">HttpOnly</span> (ningún script de la página puede leerlas),
+    <span class="mono">SameSite=Strict</span> y, cuando la Plataforma se sirve por HTTPS, <span class="mono">Secure</span>.
+    La cookie <span class="mono">{{ L.almacenamiento[0].nombre }}</span> contiene la clave de acceso que escribiste; por eso es
+    importante que cierres sesión en equipos compartidos.</p>
+</section>
+
+<section id="por-que-sin-consentimiento">
+  <h2>3. Por qué no pedimos consentimiento</h2>
+  <p>Las cookies <b>estrictamente necesarias</b> para prestar un servicio que tú pides expresamente (ingresar con tu clave y
+    mantener la sesión) no requieren un consentimiento aparte; los datos que tratan se cubren con la autorización que das al
+    ingresar. La preferencia de tema la creas tú al pulsar el botón, no contiene datos personales y nunca sale de tu navegador.
+    Si algún día se agregara una cookie analítica, publicitaria o de seguimiento, <b>no se activaría antes de pedirte tu
+    consentimiento</b>, con opciones para aceptar, rechazar y configurar, y podrías cambiarlo cuando quisieras. Una verificación
+    automática (<span class="mono">plataforma cumplimiento</span>) avisa si una versión usa almacenamiento o rastreo que no está
+    declarado aquí.</p>
+</section>
+
+<section id="terceros">
+  <h2>4. Recursos de terceros</h2>
+  <p>Las páginas de la Plataforma no cargan fuentes, scripts, imágenes ni estilos de otros sitios: todo se sirve desde la propia
+    Plataforma. <b>Hay una excepción:</b> la página <span class="mono">/docs</span> (documentación interactiva de la API) pide
+    sus archivos a <span class="mono">cdn.jsdelivr.net</span> y un ícono a <span class="mono">fastapi.tiangolo.com</span>. Esos
+    proveedores reciben tu dirección IP y los datos de tu navegador, como cualquier sitio que visitas, y pueden usar sus propias
+    cookies. Si no quieres que eso ocurra, no abras <span class="mono">/docs</span>.</p>
+</section>
+
+<section id="gestionar">
+  <h2>5. Cómo gestionar o borrar lo que usamos</h2>
+  <ul>
+    <li><b>Tema claro u oscuro.</b> <button type="button" class="btn chico" data-restablecer-tema>Borrar mi preferencia de tema</button>
+      <span class="tenue" data-restablecer-estado role="status"></span></li>
+    <li><b>Sesión y aceptación.</b> Al <a href="/salir">cerrar sesión</a> se borran las dos cookies. También puedes borrarlas desde
+      la configuración de tu navegador; tendrás que volver a ingresar.</li>
+    <li><b>Revocar tu autorización.</b> Mira cómo en la <a href="{{ L.privacidad.ruta }}#revocar">Política de Privacidad</a>.</li>
+  </ul>
+</section>
+
+<section id="contacto">
+  <h2>6. Preguntas</h2>
+  <p>Escribe a <b>{{ r.correo or L.no_definido }}</b>. Esta Política es informativa: no necesitas aceptarla. Su versión y su
+    huella se muestran arriba para que puedas ver si cambió.</p>
+</section>
+{% endblock %}

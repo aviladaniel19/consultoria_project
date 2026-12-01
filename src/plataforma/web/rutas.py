@@ -5,7 +5,7 @@ compilación. Las peticiones de HTMX (cabecera HX-Request) reciben solo el fragm
 """
 from __future__ import annotations
 
-import secrets
+import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -16,18 +16,20 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import Connection
+from sqlalchemy.exc import SQLAlchemyError
 
-from .. import consultas
-from ..config import acceso_abierto, claves_acceso, get_settings, split_csv
+from .. import almacen, consultas, cumplimiento, usuarios
+from ..config import acceso_abierto
 from ..quality.mintic import servicio as calidad_mintic
 from ..registry.models import CLASIFICACIONES, NATURALEZAS, TRATAMIENTOS
 from ..seguridad import intentos_clave
 from ..storage.catalog import CATEGORIAS_BITACORA
 from ..storage.db import get_engine
-from . import datos
+from . import consentimiento, datos
 
+log = logging.getLogger(__name__)
 AQUI = Path(__file__).parent
-COOKIE = "pd_clave"
+COOKIE = cumplimiento.COOKIE_SESION
 COLOMBIA = timezone(timedelta(hours=-5), "COT")   # Colombia no tiene horario de verano
 MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 TAMANOS_PAGINA = (25, 50, 100, 250)
@@ -124,7 +126,8 @@ templates.env.filters.update(num=fmt_num, compacto=fmt_compacto, fecha=fmt_fecha
 templates.env.globals.update(ESTADOS=ESTADOS, REGLAS=REGLAS, OPERADORES=consultas.OPERADORES,
                              NUMERICOS=datos.NUMERICOS, CATEGORIAS_BITACORA=CATEGORIAS_BITACORA,
                              TIPOS_CARGA=TIPOS_CARGA, CLASIFICACIONES=CLASIFICACIONES, NATURALEZAS=NATURALEZAS,
-                             TRATAMIENTOS=TRATAMIENTOS)
+                             TRATAMIENTOS=TRATAMIENTOS, legal=cumplimiento.contexto,
+                             hay_emulador=lambda: bool(almacen.endpoint_emulador()))
 
 
 # -------------------------------------------------------------------------- acceso
@@ -133,32 +136,102 @@ class RequiereIngreso(Exception):
         self.destino = destino
 
 
-def _clave_valida(clave: str | None, claves: list[str] | None = None) -> bool:
-    claves = claves_acceso() if claves is None else claves
-    return bool(clave) and any(secrets.compare_digest(clave, k) for k in claves)
+class RequiereAceptacion(Exception):
+    """Hay sesión, pero la cuenta no aceptó las versiones vigentes de los textos legales."""
+
+    def __init__(self, destino: str):
+        self.destino = destino
+
+
+class SinPermiso(Exception):
+    """Hay sesión, pero el rol de la cuenta no alcanza para lo que pidió."""
+
+    def __init__(self, mensaje: str = "Esta acción es para administración. Si la necesitas, pídele a un administrador "
+                                      "que cambie el rol de tu cuenta."):
+        self.mensaje = mensaje
+
+
+def ip_de(request: Request) -> str:
+    return request.client.host if request.client else "desconocida"
+
+
+def token_de(request: Request) -> str | None:
+    return request.cookies.get(COOKIE)
+
+
+def usuario_actual(request: Request) -> usuarios.Usuario | None:
+    """La cuenta de la sesión, leída una vez por petición. En modo abierto_local, la cuenta «local» con todos los
+    permisos. None si no hay sesión vigente o la base no responde."""
+    if acceso_abierto():
+        return usuarios.LOCAL
+    if hasattr(request.state, "usuario"):
+        return request.state.usuario
+    u = None
+    if token := token_de(request):
+        try:
+            with abrir_conexion(request) as conn:
+                u = usuarios.usuario_de_sesion(conn, token)
+                conn.commit()
+        except SQLAlchemyError:
+            log.exception("no se pudo leer la sesión")
+    request.state.usuario = u
+    if u is not None:
+        almacen.uso_actual().cuenta = u.id         # el recibo de AWS anota quién originó cada solicitud a S3
+    return u
+
+
+def _acepto(request: Request, u: usuarios.Usuario) -> bool:
+    """La cuenta aceptó las versiones vigentes de los Términos y de la Política de Privacidad."""
+    if acceso_abierto():
+        return True
+    if hasattr(request.state, "acepto"):
+        return request.state.acepto
+    try:
+        with abrir_conexion(request) as conn:
+            ok = cumplimiento.acepto_en_base(conn, u.sujeto)
+    except SQLAlchemyError:
+        log.exception("no se pudo leer la aceptación de los textos legales")
+        ok = False
+    request.state.acepto = ok
+    return ok
 
 
 def hay_sesion(request: Request) -> bool:
-    """Hay una sesión que se pueda cerrar (solo cuando la plataforma usa claves)."""
-    return bool(claves_acceso()) and _clave_valida(request.cookies.get(COOKIE))
+    """Hay una sesión que se pueda cerrar (no en modo abierto_local)."""
+    return not acceso_abierto() and usuario_actual(request) is not None
 
 
 def puede_administrar(request: Request) -> bool:
-    """Cargar, actualizar y eliminar fuentes. En modo abierto_local, quien usa el equipo puede."""
-    if acceso_abierto():
-        return True
-    return _clave_valida(request.cookies.get(COOKIE), split_csv(get_settings().admin_keys))
+    """Cargar, actualizar y eliminar fuentes, ver perfiles. Administradores y superadministradores."""
+    u = usuario_actual(request)
+    return bool(u and u.es_admin)
 
 
 def sesion(request: Request) -> bool:
-    """Salvo en modo abierto_local, el frontend pide una clave una vez y la guarda en una cookie.
-    Devuelve True cuando hay sesión que se pueda cerrar."""
+    """Exige una sesión con los textos legales vigentes aceptados, salvo en modo abierto_local. Devuelve True cuando hay
+    sesión que se pueda cerrar."""
     if acceso_abierto():
         return False
-    if _clave_valida(request.cookies.get(COOKIE)):
-        return True
     destino = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-    raise RequiereIngreso(destino)
+    u = usuario_actual(request)
+    if u is None:
+        raise RequiereIngreso(destino)
+    if not _acepto(request, u):
+        raise RequiereAceptacion(destino)
+    return True
+
+
+def admin(request: Request, _sesion: bool = Depends(sesion)) -> None:
+    if not puede_administrar(request):
+        raise SinPermiso
+
+
+def gestion_cuentas(request: Request, _sesion: bool = Depends(sesion)) -> usuarios.Usuario:
+    """Administración de cuentas: administradores y usuarios con el permiso de docente."""
+    u = usuario_actual(request)
+    if not usuarios.puede(u, "ver_usuarios"):
+        raise SinPermiso("Gestionar cuentas es para administración y para docentes con ese permiso.")
+    return u
 
 
 def _destino_seguro(destino: str | None) -> str:
@@ -171,13 +244,19 @@ def conexion():
         yield conn
 
 
+@contextmanager
+def abrir_conexion(request: Request):
+    """Una conexión como la que reciben las rutas, también cuando la aplicación la reemplaza (pruebas). Para las rutas
+    que solo la necesitan en un punto, como el ingreso, que no debe fallar si la base no responde antes de ese punto."""
+    with contextmanager(request.app.dependency_overrides.get(conexion, conexion))() as conn:
+        yield conn
+
+
 def _lateral(request: Request) -> dict[str, Any] | None:
     """Lo que muestra el marco de cada página: datasets recientes y el resumen de la franja de estado.
     Si la base no responde devuelve None y la página (por ejemplo la de error) se muestra sin ello."""
-    # la misma conexión que reciben las rutas, también cuando la aplicación la reemplaza (pruebas)
-    proveedor = request.app.dependency_overrides.get(conexion, conexion)
     try:
-        with contextmanager(proveedor)() as conn:
+        with abrir_conexion(request) as conn:
             items = datos.catalogo(conn)
     except Exception:  # noqa: BLE001 - el marco nunca debe tumbar la página
         return None
@@ -190,14 +269,31 @@ def _lateral(request: Request) -> dict[str, Any] | None:
     }
 
 
+def _pendientes(request: Request, u: usuarios.Usuario | None) -> int | None:
+    """Solicitudes de cuenta que esperan a esta persona (para la insignia del menú). None si no gestiona cuentas."""
+    if not usuarios.puede(u, "ver_usuarios"):
+        return None
+    try:
+        with abrir_conexion(request) as conn:
+            return usuarios.conteos(conn, u).get("pendiente", 0)
+    except SQLAlchemyError:
+        return None
+
+
 def render(request: Request, plantilla: str, status_code: int = 200, headers: dict[str, str] | None = None,
            **contexto: Any) -> HTMLResponse:
     contexto.setdefault("admin", puede_administrar(request))
-    # Los fragmentos (plantillas «_…») no llevan el marco de la página. Sin sesión válida no se muestra
-    # nada del catálogo: la página de ingreso no debe revelar qué datasets hay.
-    if "lateral" not in contexto and not plantilla.startswith("_"):
-        visible = acceso_abierto() or _clave_valida(request.cookies.get(COOKIE))
-        contexto["lateral"] = _lateral(request) if visible else None
+    u = usuario_actual(request)
+    # Los fragmentos (plantillas «_…») no llevan el marco de la página y solo se sirven con sesión. Sin sesión válida
+    # no se muestra nada del catálogo: la página de ingreso no debe revelar qué datasets hay, ni a quien no aceptó.
+    if plantilla.startswith("_"):
+        contexto.setdefault("usuario", u)
+    else:
+        visible = acceso_abierto() or (u is not None and _acepto(request, u))
+        if "lateral" not in contexto:
+            contexto["lateral"] = _lateral(request) if visible else None
+        contexto.setdefault("usuario", u if visible else None)
+        contexto.setdefault("pendientes", _pendientes(request, u) if visible else None)
     return templates.TemplateResponse(request, plantilla, contexto, status_code=status_code, headers=headers)
 
 
@@ -210,37 +306,69 @@ def no_encontrado(request: Request, mensaje: str, con_sesion: bool) -> HTMLRespo
                   seccion=None, con_sesion=con_sesion)
 
 
+def _sin_superadmin(request: Request) -> bool:
+    try:
+        with abrir_conexion(request) as conn:
+            return not usuarios.hay_superadmin(conn)
+    except SQLAlchemyError:
+        return False
+
+
+def _pagina_ingreso(request: Request, destino: str, status: int = 200, **extra: Any):
+    return render(request, "ingresar.html", status, siguiente=destino, error=extra.pop("error", False),
+                  sin_configurar=_sin_superadmin(request), revocada=extra.pop("revocada", False),
+                  restablecida=extra.pop("restablecida", False), seccion=None, con_sesion=False)
+
+
 @router.get("/ingresar")
-def ingresar_form(request: Request, siguiente: str = "/", error: bool = False):
+def ingresar_form(request: Request, siguiente: str = "/", error: bool = False, revocada: bool = False,
+                  restablecida: bool = False):
     if acceso_abierto():
         return RedirectResponse(_destino_seguro(siguiente), 303)
-    return render(request, "ingresar.html", siguiente=_destino_seguro(siguiente), error=error,
-                  sin_configurar=not claves_acceso(),
-                  seccion=None, con_sesion=False)
+    return _pagina_ingreso(request, _destino_seguro(siguiente), error=error, revocada=revocada,
+                           restablecida=restablecida)
 
 
 @router.post("/ingresar")
-def ingresar(request: Request, clave: str = Form(...), siguiente: str = Form("/")):
+def ingresar(request: Request, correo: str = Form(""), clave: str = Form(""), siguiente: str = Form("/")):
     destino = _destino_seguro(siguiente)
-    ip = request.client.host if request.client else "desconocida"
+    if acceso_abierto():
+        return RedirectResponse(destino, 303)
+    ip = ip_de(request)
     if espera := intentos_clave.bloqueado(ip):
         return render(request, "error.html", 429, titulo="Demasiados intentos", seccion=None, con_sesion=False,
-                      mensaje=f"Hubo demasiados intentos con claves incorrectas. Intenta de nuevo en "
+                      mensaje=f"Hubo demasiados intentos fallidos desde tu conexión. Intenta de nuevo en "
                               f"{-(-espera // 60)} minutos.", headers={"Retry-After": str(espera)})
-    if not _clave_valida(clave.strip()):
+    try:
+        with abrir_conexion(request) as conn:
+            u = usuarios.autenticar(conn, correo[:254], clave[:usuarios.CLAVE_MAX + 1], ip)
+            token = usuarios.abrir_sesion(conn, u.id, ip) if u else None
+            conn.commit()
+    except SQLAlchemyError:
+        log.exception("no se pudo verificar el ingreso")
+        return render(request, "error.html", 503, titulo="No pudimos verificar tu ingreso", seccion=None,
+                      con_sesion=False, mensaje="La base de datos no responde. Intenta de nuevo en unos minutos; si "
+                                                "sigue pasando, avisa a quien administra la plataforma.")
+    if u is None or token is None:
         intentos_clave.fallo(ip)
         return RedirectResponse(f"/ingresar?{urlencode({'siguiente': destino, 'error': 1})}", 303)
     intentos_clave.exito(ip)
-    r = RedirectResponse(destino, 303)
-    r.set_cookie(COOKIE, clave.strip(), httponly=True, samesite="strict",
-                 secure=request.url.scheme == "https", max_age=60 * 60 * 24 * 30)
+    r = RedirectResponse(destino, 303)       # si falta aceptar los textos vigentes, `sesion` lo lleva a /aceptar
+    consentimiento.fijar_sesion(r, request, token)
     return r
 
 
 @router.get("/salir")
-def salir():
+def salir(request: Request):
+    if (token := token_de(request)) and not acceso_abierto():
+        try:
+            with abrir_conexion(request) as conn:
+                usuarios.cerrar_sesion(conn, token)
+                conn.commit()
+        except SQLAlchemyError:
+            log.exception("no se pudo cerrar la sesión en la base")
     r = RedirectResponse("/ingresar", 303)
-    r.delete_cookie(COOKIE)
+    consentimiento.borrar_cookies(r)
     return r
 
 

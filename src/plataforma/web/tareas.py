@@ -5,6 +5,7 @@ carga) y además en memoria, para que la página de progreso muestre lo que pas�
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 import threading
 import time
@@ -14,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import Engine
 
+from .. import almacen
 from ..config import get_settings
 from ..ingestion.engine import IngestionError, RunResult, run_source
 from ..registry.loader import RegistryError, load_file
@@ -51,10 +53,11 @@ def _ejecutar(tarea: Tarea, trabajo: Trabajo | None) -> None:
         spec = load_file(get_settings().sources_dir / f"{tarea.fuente}.yml")
         engine = get_engine()
         bootstrap(engine)
-        tarea.resultado = (trabajo or run_source)(engine, spec)
+        with almacen.como("tarea"):                # el recibo de AWS la anota a nombre de quien la lanzó
+            tarea.resultado = (trabajo or run_source)(engine, spec)
     except (RegistryError, IngestionError) as e:     # errores que el usuario puede corregir: sin traceback
         tarea.error = str(e)
-    except Exception as e:  # noqa: BLE001 — se muestra en la página de progreso
+    except Exception as e:
         log.exception("falló la carga de %s", tarea.fuente)
         tarea.error = f"{type(e).__name__}: {e}"
     finally:
@@ -69,7 +72,8 @@ def lanzar(fuente: str, trabajo: Trabajo | None = None) -> bool:
         if actual and actual.activa:
             return False
         tarea = _tareas[fuente] = Tarea(fuente)
-    threading.Thread(target=_ejecutar, args=(tarea, trabajo), name=f"carga-{fuente}", daemon=True).start()
+    contexto = contextvars.copy_context()         # el hilo hereda quién lanzó la carga
+    threading.Thread(target=contexto.run, args=(_ejecutar, tarea, trabajo), name=f"carga-{fuente}", daemon=True).start()
     return True
 
 

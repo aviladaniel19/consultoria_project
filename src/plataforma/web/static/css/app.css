@@ -464,6 +464,95 @@ select:focus, .campo:focus { border-color: var(--primario); outline: none; box-s
 .caja-centro form { display: flex; flex-direction: column; gap: 12px; }
 .caja-centro label { font-weight: 500; font-size: 0.9rem; display: flex; flex-direction: column; gap: 6px; }
 
+/* aceptación de los textos legales: dos casillas independientes y un aviso corto */
+.caja-centro.ancha { max-width: 540px; }
+.caja-centro select.campo-grande { appearance: auto; }
+
+/* ---- cuentas: Mi cuenta, gestión de cuentas y autor de la bitácora */
+.panel-cuenta { display: flex; flex-direction: column; gap: 12px; padding: 18px 0; border-top: 1px solid var(--linea); }
+.panel-cuenta h2 { font-size: 1rem; margin: 0; }
+.datos-cuenta { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; font-size: 0.9rem; }
+.datos-cuenta dt { color: var(--tenue); }
+.datos-cuenta dd { margin: 0; overflow-wrap: anywhere; }
+.formulario-linea { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.formulario-linea label, .formulario-columna label { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; font-weight: 500; }
+.formulario-columna { display: flex; flex-direction: column; gap: 10px; max-width: 420px; }
+.clave-nueva { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--radio); border: 1px solid var(--acento); background: var(--superficie); }
+.barra-usuarios { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 12px 0; }
+.pestanas a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 4px; color: var(--tenue); text-decoration: none; font-size: 0.85rem; white-space: nowrap; }
+.pestanas a:hover { color: var(--texto); }
+.pestanas a[aria-current="page"] { color: var(--acento); background: var(--superficie-2); font-weight: 500; }
+.tabla-usuarios td { vertical-align: top; }
+.acciones-cuenta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.acciones-cuenta form { display: flex; gap: 4px; align-items: center; }
+.acciones-cuenta select.campo { padding: 3px 6px; font-size: 0.75rem; }
+.casilla-linea { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; }
+.cuenta-lateral a { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--linea); text-decoration: none; color: var(--texto); }
+.cuenta-lateral a:hover, .cuenta-lateral a[aria-current="page"] { border-color: var(--acento); }
+.cuenta-lateral small { color: var(--tenue); font-size: 0.75rem; }
+.autor-nota { margin: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; }
+
+/* ---- recibo de AWS: se ve como una factura y se imprime sin el marco de la plataforma */
+.barra-recibo { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.recibo { background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--radio-tarjeta); padding: 28px; display: flex; flex-direction: column; gap: 20px; max-width: 980px; }
+.recibo-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; border-bottom: 2px solid var(--texto); padding-bottom: 16px; }
+.recibo-cab h1 { margin: 4px 0; font-size: 1.6rem; }
+.recibo-cab p { margin: 0; }
+.recibo-total { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.recibo-total span, .recibo-total small { color: var(--tenue); font-size: 0.8rem; }
+.recibo-total b { font-size: 1.9rem; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.recibo-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 18px; margin: 0; }
+.recibo-datos div { min-width: 0; }
+.recibo-datos dt { color: var(--tenue); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.recibo-datos dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: 0.88rem; }
+.recibo-aviso { margin: 0; padding: 10px 12px; border-left: 3px solid var(--ambar); background: var(--bg); font-size: 0.85rem; }
+.recibo-lineas { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.recibo-lineas th, .recibo-lineas td { padding: 9px 8px; border-bottom: 1px solid var(--linea); text-align: left; vertical-align: top; }
+.recibo-lineas .n, .recibo table .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recibo-suma th, .recibo-suma td { border-top: 2px solid var(--texto); font-size: 1rem; }
+.recibo-seccion { display: flex; flex-direction: column; gap: 8px; }
+.recibo-seccion h2 { font-size: 1rem; margin: 0; }
+.recibo-seccion p { margin: 0; }
+.recibo-notas { border-top: 1px dashed var(--linea); padding-top: 12px; font-size: 0.8rem; color: var(--tenue); display: flex; flex-direction: column; gap: 6px; }
+.recibo-notas p { margin: 0; }
+
+@media print {
+  .banda, .lateral, .inferior, .pie, .no-imprimir { display: none !important; }
+  html, body, .marco, .columna, main { background: #fff !important; min-height: 0 !important; height: auto !important; }
+  .marco { display: block; }
+  .columna, main { padding: 0; margin: 0; }
+  .recibo { border: none; padding: 0; max-width: none; }
+  .recibo .tabla-scroll { overflow: visible; }
+  .recibo-seccion, .recibo-lineas tr { break-inside: avoid; }
+}
+.consentimiento { border: 1px solid var(--linea); border-radius: var(--radio); padding: 12px 14px; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; background: var(--bg); }
+.consentimiento legend { padding: 0 6px; font-size: 0.78rem; font-weight: 600; color: var(--tenue); font-family: var(--f-mono); }
+.consentimiento .aviso-corto { font-size: 0.8rem; color: var(--tenue); line-height: 1.5; }
+.consentimiento label.casilla { flex-direction: row; align-items: flex-start; gap: 10px; font-size: 0.84rem; font-weight: 400; line-height: 1.5; cursor: pointer; }
+.consentimiento .casilla input { flex: none; width: 17px; height: 17px; margin-top: 2px; accent-color: var(--primario); cursor: pointer; }
+.lista-cambios { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem; }
+.pie-legal a { color: inherit; }
+
+/* textos legales */
+.documento-legal { max-width: 84ch; display: flex; flex-direction: column; gap: 22px; }
+.documento-legal section { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 90px; font-size: 0.93rem; line-height: 1.65; }
+.documento-legal h2 { font-size: 1.1rem; margin-top: 6px; }
+.documento-legal h3 { font-size: 0.95rem; margin-top: 4px; }
+.documento-legal ul, .documento-legal ol { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 6px; }
+.documento-legal table { font-size: 0.82rem; }
+.meta-legal { font-size: 0.82rem; color: var(--tenue); }
+.otros-textos { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.85rem; }
+.otros-textos a[aria-current="page"] { color: var(--texto); font-weight: 600; text-decoration: none; }
+.indice-legal { background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--radio); padding: 12px 18px; font-size: 0.88rem; }
+.indice-legal ol { margin: 0; padding-left: 1.2rem; columns: 2 280px; column-gap: 28px; }
+.contacto-legal { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; margin: 0; }
+.contacto-legal dt { color: var(--tenue); font-size: 0.85rem; }
+.contacto-legal dd { margin: 0; overflow-wrap: anywhere; }
+.fichas-legales { display: flex; flex-direction: column; gap: 12px; }
+.ficha-legal { background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--radio); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ficha-legal header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.revocar { background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--radio); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+
 /* aviso flotante al copiar */
 .aviso-copia {
   position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);

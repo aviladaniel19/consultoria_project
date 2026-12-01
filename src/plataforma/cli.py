@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -21,6 +23,9 @@ def _salida_segura() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    from . import almacen
+
+    almacen.uso.set(almacen.Uso("cli"))                 # el recibo de AWS anota lo que hace la terminal
 
 
 def _registry(only_enabled: bool = False):
@@ -161,6 +166,95 @@ def crear_lector(
     typer.secho(f"usuario '{usuario}' {'actualizado' if existe else 'creado'} con acceso de solo lectura", fg="green")
 
 
+@app.command("crear-superadmin")
+def crear_superadmin(
+    correo: Annotated[str, typer.Option(help="Correo con el que ingresará")],
+    nombre: Annotated[str, typer.Option(help="Nombre completo")],
+    clave: Annotated[str, typer.Option(prompt="Contraseña (mínimo 12 caracteres)", hide_input=True,
+                                       confirmation_prompt=True, help="Si se omite, se pide sin mostrarla")],
+) -> None:
+    """Crea una cuenta de superadministrador, ya activa. Así se crea la primera; las demás se aprueban desde la web."""
+    from . import usuarios
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    try:
+        with engine.begin() as conn:
+            usuarios.crear(conn, correo, nombre, clave, rol="superadmin")
+    except usuarios.ErrorCuenta as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(1) from None
+    typer.secho(f"superadministrador {correo.strip().lower()} creado. Al ingresar se le pedirá aceptar los textos "
+                "legales.", fg="green")
+
+
+@app.command("restablecer")
+def restablecer_cmd(
+    correo: Annotated[str, typer.Option(help="Correo de la cuenta")],
+    url: Annotated[str, typer.Option(help="Dirección pública de la plataforma, para armar el enlace")] =
+        "http://localhost:8000",
+) -> None:
+    """Genera un enlace de un solo uso para que la cuenta ponga una contraseña nueva (vence en 24 horas). Sirve para un
+    superadministrador que olvidó la suya. Entrégalo por un medio privado."""
+    from . import usuarios
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    with engine.begin() as conn:
+        u = usuarios.por_correo(conn, correo)
+        if u is None or u.estado != "activa":
+            typer.secho("no hay una cuenta activa con ese correo", fg="red", err=True)
+            raise typer.Exit(1)
+        token = usuarios.crear_enlace(conn, None, u.id)
+    typer.echo(f"{url.rstrip('/')}/restablecer/{token}")
+
+
+@app.command("usuarios")
+def usuarios_cmd(
+    estado: Annotated[str | None, typer.Option(help="pendiente, activa, desactivada o rechazada")] = None,
+) -> None:
+    """Lista las cuentas con su rol, permisos y estado."""
+    from sqlalchemy import text
+
+    from . import usuarios
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    with engine.connect() as conn:
+        filas = conn.execute(text(
+            "SELECT correo, nombre, rol, permisos, estado, vinculo, curso FROM acceso.usuarios "
+            "WHERE (CAST(:e AS text) IS NULL OR estado = :e) ORDER BY estado, rol DESC, correo"), {"e": estado}).all()
+    for f in filas:
+        permisos = f" [{', '.join(f.permisos)}]" if f.permisos else ""
+        curso = f" · {f.curso}" if f.curso else ""
+        typer.echo(f"{f.estado:<12} {usuarios.NOMBRE_ROL[f.rol]:<19} {f.correo:<34} {f.nombre}{permisos} · "
+                   f"{usuarios.VINCULOS[f.vinculo]}{curso}")
+    typer.echo(f"{len(filas)} cuenta(s)")
+
+
+@app.command("desactivar")
+def desactivar_cmd(correo: Annotated[str, typer.Option(help="Correo de la cuenta")]) -> None:
+    """Desactiva una cuenta: no puede ingresar, se cierran sus sesiones y sus claves de API dejan de servir."""
+    from . import usuarios
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    try:
+        with engine.begin() as conn:
+            u = usuarios.por_correo(conn, correo)
+            if u is None:
+                raise usuarios.ErrorCuenta("no hay una cuenta con ese correo")
+            usuarios.desactivar(conn, None, u.id)
+    except usuarios.ErrorCuenta as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(1) from None
+    typer.secho(f"cuenta {u.correo} desactivada", fg="green")
+
+
 @app.command("gobernanza")
 def gobernanza_cmd() -> None:
     """Revisa el modelo de gobernanza en cada fuente: responsables, licencias, finalidad, datos personales
@@ -185,6 +279,200 @@ def gobernanza_cmd() -> None:
             typer.secho(f"  - {pendiente}", fg="red" if pendiente.startswith("Datos personales") else "yellow")
     if i["expuestas"]:
         raise typer.Exit(1)
+
+
+@app.command("cumplimiento")
+def cumplimiento_cmd() -> None:
+    """Verifica la capa legal: textos versionados, responsable definido, cookies, formularios y terceros declarados.
+    Sale con código 1 si hay errores. Los puntos «manual» los decide una persona (Jurídica, oficial de datos)."""
+    from . import cumplimiento
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    with engine.connect() as conn:
+        hallazgos = cumplimiento.verificar(conn)
+    marca = {"ok": ("✓", "green"), "aviso": ("▲", "yellow"), "error": ("✕", "red"), "manual": ("☐", "cyan")}
+    for h in hallazgos:
+        icono, color = marca[h.nivel]
+        typer.secho(f"{icono} {h.titulo}", fg=color, bold=h.nivel == "error")
+        if h.detalle:
+            typer.echo(f"    {h.detalle}")
+        if h.norma and h.nivel != "ok":
+            typer.echo(f"    Norma: {h.norma}")
+    errores = sum(h.nivel == "error" for h in hallazgos)
+    manuales = sum(h.nivel == "manual" for h in hallazgos)
+    typer.echo(f"\n{len(hallazgos)} comprobaciones: {errores} con error, {manuales} por decidir una persona.")
+    if errores:
+        raise typer.Exit(1)
+
+
+recibo_app = typer.Typer(help="Recibo de AWS: lo que el servicio le pidió al emulador de S3, por sesión.",
+                         no_args_is_help=True)
+app.add_typer(recibo_app, name="recibo-aws")
+
+
+def _log_del_emulador() -> str:
+    import subprocess
+
+    r = subprocess.run(["docker", "compose", "--profile", "aws", "logs", "--no-color", "--no-log-prefix", "--timestamps",
+                        "localstack"], check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[:300] or f"docker terminó con código {r.returncode}")
+    return r.stdout + r.stderr          # el log del contenedor llega por ambos flujos
+
+
+@recibo_app.command("conciliar")
+def recibo_conciliar(
+    endpoint: Annotated[str, typer.Option(help="El emulador visto desde este equipo")] =
+        os.environ.get("AWS_ENDPOINT_URL_LOCAL", "http://localhost:4566"),
+    logs: Annotated[Path | None, typer.Option(help="Leer el log de este archivo en vez de pedírselo a Docker")] = None,
+) -> None:
+    """Compara lo que anotó la plataforma con el log del emulador y guarda los conteos de cada sesión. Se ejecuta en
+    el equipo donde corre Docker, antes de recrear el emulador: al recrearlo su log se pierde."""
+    from . import almacen, costos_aws
+    from .storage.db import bootstrap, get_engine
+
+    try:
+        texto = logs.read_text(encoding="utf-8", errors="replace") if logs else _log_del_emulador()
+    except (OSError, RuntimeError) as e:
+        typer.secho(f"No se pudo leer el log del emulador: {e}", fg="red", err=True)
+        raise typer.Exit(1) from None
+    engine = get_engine()
+    bootstrap(engine)
+    with engine.begin() as conn:
+        resultado = costos_aws.conciliar(conn, texto, almacen.leer_sesion(endpoint))
+    sin_sesion = resultado.pop("sin_sesion")
+    if not resultado:
+        typer.secho("El log no tiene solicitudes de AWS de ninguna sesión registrada.", fg="yellow")
+    for sesion, n in resultado.items():
+        typer.echo(f"sesión {sesion[:8]}: {n} solicitud(es) en el log del emulador")
+    if sin_sesion:
+        typer.echo(f"{sin_sesion} solicitud(es) anteriores a la primera sesión registrada no se asignaron.")
+
+
+@recibo_app.command("sesiones")
+def recibo_sesiones() -> None:
+    """Lista las sesiones del emulador con su total estimado."""
+    from . import costos_aws
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    with engine.connect() as conn:
+        filas = costos_aws.sesiones(conn)
+        for s in filas:
+            r = costos_aws.recibo(conn, s["id"])
+            estado = "en curso" if s["en_curso"] else f"hasta {s['fin']:%Y-%m-%d %H:%M}"
+            conciliada = {None: "sin conciliar", True: "coincide", False: "con diferencias"}[r.coincide]
+            typer.echo(f"{s['id'][:8]}  {s['inicio']:%Y-%m-%d %H:%M} {estado:<22} {s['solicitudes']:>6} solicitudes  "
+                       f"{costos_aws.usd(r.total):>16}  {conciliada}")
+    if not filas:
+        typer.echo("Todavía no hay sesiones del emulador.")
+
+
+@recibo_app.command("ver")
+def recibo_ver(
+    sesion: Annotated[str, typer.Argument(help="Número del recibo: el id de la sesión o sus primeros caracteres")],
+    region: Annotated[str, typer.Option(help="us-east-1 o sa-east-1")] = "us-east-1",
+) -> None:
+    """Muestra el recibo de una sesión en texto."""
+    from . import costos_aws
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    with engine.connect() as conn:
+        ids = [s["id"] for s in costos_aws.sesiones(conn) if s["id"].startswith(sesion)]
+        if len(ids) != 1:
+            typer.secho("No hay una sesión con ese número." if not ids else "Hay varias: escribe más caracteres.",
+                        fg="red", err=True)
+            raise typer.Exit(1)
+        r = costos_aws.recibo(conn, ids[0], region)
+    typer.secho(f"Recibo N.º {r.sesion['id'][:8]} · {r.tarifas.nombre} · {costos_aws.num(r.horas, 1)} horas", bold=True)
+    for c in r.conceptos:
+        typer.echo(f"  {c.nombre:<40} {costos_aws.cantidad(c):>22} {costos_aws.usd(c.costo):>16}")
+    typer.secho(f"  {'Total estimado':<40} {'':>22} {costos_aws.usd(r.total):>16}", bold=True)
+    for f in r.por_fuente:
+        typer.echo(f"    {f.nombre:<38} {f.solicitudes:>6} solicitudes {costos_aws.usd(f.costo):>16}")
+    estado = {None: "sin conciliar", True: "coincide con el log del emulador", False: "difiere del log del emulador"}
+    typer.echo(f"  Conciliación: {estado[r.coincide]}")
+
+
+titular_app = typer.Typer(help="Derechos de los titulares de datos personales: consultar y suprimir los de una persona.",
+                          no_args_is_help=True)
+app.add_typer(titular_app, name="titular")
+
+
+@titular_app.command("buscar")
+def titular_buscar(
+    texto: Annotated[str, typer.Argument(help="Nombre o correo de la persona (mínimo 4 caracteres)")],
+) -> None:
+    """Muestra dónde guarda la plataforma datos de una persona: su cuenta, autor de notas, contacto de fuentes y
+    aceptaciones."""
+    from . import cumplimiento, titulares
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    try:
+        with engine.connect() as conn:
+            c = titulares.buscar(conn, get_settings().sources_dir, texto)
+            aceptaciones = {cuenta["correo"]: cumplimiento.estado(conn, f"u{cuenta['id']}") for cuenta in c.cuentas}
+    except titulares.BusquedaMuyCorta as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(1) from None
+    for cuenta in c.cuentas:
+        typer.echo(f"cuenta {cuenta['correo']} · {cuenta['nombre']} · {cuenta['rol']} · {cuenta['estado']} · "
+                   f"creada {cuenta['creada_en'][:10]}")
+    for n in c.notas_autor:
+        typer.echo(f"nota {n['id']:>5} · {n['tabla']} · autor «{n['autor']}» · {n['creada_en'][:10]}")
+    for n in c.notas_texto:
+        typer.echo(f"nota {n['id']:>5} · {n['tabla']} · aparece dentro del texto de la nota (revísala a mano)")
+    for f in c.fuentes:
+        typer.echo(f"fuente {f['fuente']} · {', '.join(f['campos'])}")
+    for correo, docs in aceptaciones.items():
+        for doc, e in docs.items():
+            typer.echo(f"aceptación · {correo} · {doc} versión {e['version']} · {e['accion']} · {e['cuando'][:19]}")
+    if c.vacia() and not aceptaciones:
+        typer.echo("Sin coincidencias.")
+
+
+@titular_app.command("suprimir")
+def titular_suprimir(
+    texto: Annotated[str, typer.Argument(help="Nombre o correo de la persona (mínimo 4 caracteres)")],
+    si: Annotated[bool, typer.Option("--si", help="Aplicar los cambios; sin esto solo muestra lo que cambiaría")] = False,
+) -> None:
+    """Retira a una persona: su nombre en las notas pasa a «Autor retirado», se quita su dato de contacto de las fuentes y,
+    si el texto es exactamente el correo de una cuenta, se borra la cuenta con sus sesiones y claves. No toca el registro
+    de aceptaciones, que es la prueba de la autorización."""
+    from . import titulares
+    from .storage.db import bootstrap, get_engine
+
+    engine = get_engine()
+    bootstrap(engine)
+    try:
+        with engine.begin() as conn:
+            c = titulares.buscar(conn, get_settings().sources_dir, texto) if not si else \
+                titulares.suprimir(conn, get_settings().sources_dir, texto)
+    except ValueError as e:              # búsqueda muy corta o último superadministrador
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(1) from None
+    verbo = "Se retiró" if si else "Se retiraría"
+    typer.echo(f"{verbo}: {len(c.notas_autor)} nota(s) como autor; {len(c.fuentes)} fuente(s) con dato de contacto; "
+               f"{len(c.cuentas_a_borrar)} cuenta(s).")
+    if otras := [x for x in c.cuentas if x not in c.cuentas_a_borrar]:
+        typer.secho(f"{len(otras)} cuenta(s) coinciden por nombre o en parte del correo y no se tocan: repite con su "
+                    "correo exacto para borrarlas.", fg="yellow")
+    if c.notas_texto:
+        typer.secho(f"{len(c.notas_texto)} nota(s) lo mencionan dentro de su texto: edítalas desde la bitácora.", fg="yellow")
+    if c.fuentes and si:
+        typer.secho("Las fuentes quedaron sin ese dato: la página Gobernanza las marcará si les falta responsable.", fg="yellow")
+    if not si and not c.vacia():
+        typer.echo("No se cambió nada. Repite el comando con --si para aplicarlo.")
+    if si:
+        typer.echo("Anota la solicitud y la fecha de respuesta en tu registro de consultas y reclamos (10 y 15 días hábiles).")
 
 
 @app.command()

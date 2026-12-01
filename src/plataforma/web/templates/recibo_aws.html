@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block titulo %}Recibo N.º {{ r.sesion.id[:8] }} · AWS{% endblock %}
+{% block contenido %}
+{% set ORIGENES = {"web": "Web", "api": "API", "tarea": "Carga en segundo plano", "cli": "Terminal", "sistema": "Sistema"} %}
+<div class="barra-recibo no-imprimir">
+  <a class="btn" href="/recibo-aws">← Todas las sesiones</a>
+  <form class="formulario-linea" method="get" action="/recibo-aws/{{ r.sesion.id }}">
+    <label>Región de las tarifas
+      <select class="campo" name="region">{% for clave, t in regiones.items() %}<option value="{{ clave }}" {% if clave == r.tarifas.region %}selected{% endif %}>{{ t.nombre }}</option>{% endfor %}</select></label>
+    <label class="casilla-linea"><input type="checkbox" name="en_aws" value="true" {% if en_aws %}checked{% endif %}> La API corre dentro de AWS</label>
+    <button class="btn" type="submit">Recalcular</button>
+  </form>
+  <button class="btn primario" type="button" data-imprimir>Imprimir o guardar como PDF</button>
+</div>
+
+<article class="recibo" aria-labelledby="h-recibo">
+  <header class="recibo-cab">
+    <div>
+      <span class="sobretitulo">Recibo de uso de AWS · estimado</span>
+      <h1 id="h-recibo">Recibo N.º <span class="mono">{{ r.sesion.id[:8] }}</span></h1>
+      <p class="tenue">Sesión del emulador del {{ r.inicio | fecha }} al {% if r.en_curso %}{{ r.fin | fecha }} (en curso){% else %}{{ r.fin | fecha }}{% endif %}
+        · {{ num(r.horas, 1) }} horas</p>
+    </div>
+    <div class="recibo-total">
+      <span>Total estimado en AWS</span>
+      <b>{{ usd(r.total) }}</b>
+      <small>Cobrado por el emulador: US$ 0,00</small>
+    </div>
+  </header>
+
+  <dl class="recibo-datos">
+    <div><dt>Servicio</dt><dd>Amazon S3 (Standard)</dd></div>
+    <div><dt>Emulador</dt><dd>LocalStack {{ r.sesion.version or "" }}</dd></div>
+    <div><dt>Bucket</dt><dd class="mono">{{ r.sesion.bucket or "—" }}</dd></div>
+    <div><dt>Región de las tarifas</dt><dd>{{ r.tarifas.nombre }}</dd></div>
+    <div><dt>Tarifas publicadas el</dt><dd>{{ fecha_tarifas }}</dd></div>
+    <div><dt>Sesión</dt><dd class="mono">{{ r.sesion.id }}</dd></div>
+  </dl>
+
+  <p class="recibo-aviso">No es una factura: el emulador no cobra. Es lo que costaría lo mismo en AWS real con las tarifas públicas de
+    S3 (primer tramo de volumen). {% if r.fuera_de_aws %}Se supone que la API corre fuera de AWS, así que lo que lee de S3 cuenta como
+    transferencia de salida (los primeros 100 GB del mes son gratis).{% else %}Se supone que la API corre dentro de AWS: leer de S3 no
+    cobra transferencia.{% endif %}</p>
+
+  <table class="recibo-lineas">
+    <caption class="solo-lector">Conceptos del recibo</caption>
+    <thead><tr><th scope="col">Concepto</th><th scope="col" class="n">Cantidad</th><th scope="col">Tarifa</th><th scope="col" class="n">Valor</th></tr></thead>
+    <tbody>
+    {% for c in r.conceptos %}
+      <tr><td>{{ c.nombre }}{% if c.clave == "almacenamiento" %}<div class="tenue">{{ tamano(r.almacenado) }} durante {{ num(r.horas, 1) }} horas</div>{% endif %}</td>
+        <td class="n">{{ cantidad(c) }}</td><td>{{ c.tarifa }}</td><td class="n">{{ usd(c.costo) }}</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="recibo-suma"><th scope="row" colspan="3">Total estimado</th><td class="n"><b>{{ usd(r.total) }}</b></td></tr>
+      {% for t, valor in r.otras_regiones %}
+      <tr><td colspan="3" class="tenue">Lo mismo en {{ t.nombre }}</td><td class="n tenue">{{ usd(valor) }}</td></tr>
+      {% endfor %}
+    </tfoot>
+  </table>
+
+  <section class="recibo-seccion" aria-labelledby="h-fuentes">
+    <h2 id="h-fuentes">Detalle por fuente</h2>
+    {% if r.por_fuente %}
+    <div class="tabla-scroll" role="region" tabindex="0" aria-labelledby="h-fuentes">
+      <table>
+        <thead><tr><th scope="col">Fuente</th><th scope="col" class="n">Solicitudes</th><th scope="col" class="n">Subido</th>
+          <th scope="col" class="n">Leído</th><th scope="col" class="n">Almacenado al final</th><th scope="col" class="n">Valor</th></tr></thead>
+        <tbody>
+        {% for f in r.por_fuente %}
+          <tr><td>{{ f.nombre }}</td><td class="n">{{ num(f.solicitudes) }}</td><td class="n">{{ tamano(f.subida) }}</td>
+            <td class="n">{{ tamano(f.bajada) }}</td><td class="n">{{ tamano(f.almacenado) }}</td><td class="n">{{ usd(f.costo) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="tenue">La plataforma no le pidió nada a S3 en esta sesión.</p>{% endif %}
+  </section>
+
+  <section class="recibo-seccion" aria-labelledby="h-personas">
+    <h2 id="h-personas">Quién originó las solicitudes</h2>
+    {% if r.por_persona %}
+    <div class="tabla-scroll" role="region" tabindex="0" aria-labelledby="h-personas">
+      <table>
+        <thead><tr><th scope="col">Cuenta</th><th scope="col">Desde</th><th scope="col" class="n">Solicitudes</th><th scope="col" class="n">Valor de las solicitudes</th></tr></thead>
+        <tbody>
+        {% for p in r.por_persona %}
+          <tr><td>{{ p.nombre }}</td><td>{{ ORIGENES.get(p.detalle, p.detalle) }}</td><td class="n">{{ num(p.solicitudes) }}</td><td class="n">{{ usd(p.costo) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="tenue">El almacenamiento y la transferencia no se reparten por persona: dependen de los archivos, no de quién los subió.</p>
+    {% endif %}
+  </section>
+
+  <section class="recibo-seccion" aria-labelledby="h-conciliacion">
+    <h2 id="h-conciliacion">Conciliación con el log del emulador</h2>
+    {% if r.coincide is none %}
+    <p><span class="chip">Sin conciliar</span> Para comparar con lo que registró el emulador, ejecuta en el equipo donde corre Docker
+      <span class="mono">plataforma recibo-aws conciliar</span> y vuelve a abrir el recibo.</p>
+    {% elif r.coincide %}
+    <p><span class="chip ok">Coinciden</span> Cada solicitud que anotó la plataforma aparece en el log del emulador, y no hay otras.
+      Conciliado el {{ r.conciliado_en | fecha }}.</p>
+    {% else %}
+    <p><span class="chip aviso">Con diferencias</span> Conciliado el {{ r.conciliado_en | fecha }}. Causas conocidas:</p>
+    <ul class="lista-simple">{% for c in causas %}<li>{{ c }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if r.conciliacion %}
+    <div class="tabla-scroll" role="region" tabindex="0" aria-labelledby="h-conciliacion">
+      <table>
+        <thead><tr><th scope="col">Operación</th><th scope="col">Tipo de cobro</th><th scope="col" class="n">Anotadas por la plataforma</th>
+          <th scope="col" class="n">En el log del emulador</th><th scope="col" class="n">Diferencia</th></tr></thead>
+        <tbody>
+        {% for c in r.conciliacion %}
+          <tr><td class="mono">{{ c.operacion }}</td><td>{{ grupos[c.grupo] }}</td><td class="n">{{ num(c.servicio) }}</td>
+            <td class="n">{{ "—" if c.emulador is none else num(c.emulador) }}</td>
+            <td class="n">{% if c.emulador is none %}—{% elif c.emulador == c.servicio %}0{% else %}<b>{{ "%+d" | format(c.emulador - c.servicio) }}</b>{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+
+  <footer class="recibo-notas">
+    <p>Las solicitudes con error también se cobran en AWS y están incluidas ({{ num(r.errores) }}). Las que hace el recibo para
+      medir el bucket no se cobran aquí, pero sí aparecen en la conciliación ({{ num(r.no_cobradas) }}).</p>
+    <p>El almacenamiento se calcula con los archivos que quedaron en el bucket según lo anotado, prorrateado por las horas de la sesión
+      sobre un mes de 730 horas. Incluye solo S3: no incluye la base de datos ni el servidor.</p>
+    {% if medido %}<p>Medido ahora en el bucket: {{ num(medido.objetos) }} {{ "objeto" if medido.objetos == 1 else "objetos" }},
+      {{ tamano(medido.bytes) }}.</p>{% endif %}
+    {% if aviso %}<p class="alerta">No se pudo medir el bucket: {{ aviso }}</p>{% endif %}
+  </footer>
+</article>
+{% endblock %}

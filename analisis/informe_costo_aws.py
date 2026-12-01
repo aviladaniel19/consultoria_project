@@ -24,90 +24,38 @@ import re
 import subprocess
 import sys
 import webbrowser
-from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 SALIDA = Path(__file__).resolve().parent / "informes" / "costo_s3.html"
 
-# --------------------------------------------------------------------------------------------------
-# Tarifas (USD). Fuente: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/<región>/index.json
-# y .../AWSDataTransfer/current/index.json, descargadas el 2026-11-17. S3 Standard, primer tramo de volumen.
-# --------------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Tarifas:
-    region: str
-    nombre: str
-    almacenamiento_gb_mes: float  # por GB-mes (primeros 50 TB)
-    put_list_por_mil: float  # PUT, COPY, POST o LIST, por cada 1.000 solicitudes
-    get_por_mil: float  # GET y todas las demás, por cada 1.000 solicitudes (la lista las da por 10.000)
-    salida_gb: float  # transferencia de salida a internet, por GB (primeros 10 TB)
-
-
-TARIFAS = {
-    t.region: t
-    for t in (
-        Tarifas("us-east-1", "Virginia del Norte (us-east-1)", 0.023, 0.005, 0.0004, 0.09),
-        Tarifas("sa-east-1", "São Paulo (sa-east-1)", 0.0405, 0.007, 0.00056, 0.15),
-    )
-}
-REGION_PREDETERMINADA = "us-east-1"
-TARIFAS_FECHA = "2026-11-17"
-# Los primeros GB de salida al mes son gratis para toda la cuenta de AWS (nivel gratuito global).
-SALIDA_GRATIS_GB = 100
-
-# Lo que hace la plataforma al actualizar una fuente: sube la versión nueva (PutObject) y la lee para cargarla
-# (HeadObject + GetObject). Es el patrón que se ve en el log de la prueba.
-PUT_POR_ACTUALIZACION = 1
-GET_POR_ACTUALIZACION = 2
-
-GRUPOS = {
-    "put_list": "PUT, COPY, POST y LIST",
-    "get": "GET y otras",
-    "gratis": "DELETE y cancelaciones (gratis)",
-}
-
-
-def clasificar(operacion: str) -> str:
-    """Tipo de cobro de una operación de S3: PUT/COPY/POST/LIST, GET y las demás, o gratis (DELETE/cancelar)."""
-    if operacion.startswith(("Delete", "Abort", "Cancel")):
-        return "gratis"
-    if operacion.startswith(("Put", "Copy", "Post", "List", "Create", "Upload", "Complete")):
-        return "put_list"
-    return "get"
-
+from plataforma.costos_aws import (  # noqa: F401 - las pruebas del informe los usan desde aquí
+    GET_POR_ACTUALIZACION,
+    GRUPOS,
+    PUT_POR_ACTUALIZACION,
+    REGION_PREDETERMINADA,
+    SALIDA_GRATIS_GB,
+    TARIFAS,
+    TARIFAS_FECHA,
+    Concepto,
+    Evento,
+    Solicitudes,
+    Tarifas,
+    calcular,
+    clasificar,
+    num,
+    parsear_logs,
+    resumir,
+    total,
+    usd,
+    usd_tarifa,
+)
 
 # --------------------------------------------------------------------------------------------------
 # Formato (es-CO: coma decimal, punto de miles, sin separador en cuatro cifras)
 # --------------------------------------------------------------------------------------------------
-
-
-def num(x: float, dec: int = 0) -> str:
-    s = f"{x:,.{dec}f}"
-    if abs(x) < 10000:
-        s = s.replace(",", "")
-    return s.replace(",", "_").replace(".", ",").replace("_", ".")
-
-
-def usd(v: float) -> str:
-    if v == 0:
-        return "US$ 0,00"
-    if v >= 0.01:
-        return f"US$ {num(v, 2)}"
-    if v < 0.000001:
-        return "< US$ 0,000001"
-    dec = max(4, len(f"{v:.6f}".rstrip("0").split(".")[1]))
-    return f"US$ {num(round(v, 6), dec)}"
-
-
-def usd_tarifa(v: float) -> str:
-    """Una tarifa con todos sus decimales (0,023; 0,0405; 0,00056), no redondeada a centavos."""
-    dec = max(2, len(f"{v:.5f}".rstrip("0").split(".")[1]))
-    return f"US$ {num(v, dec)}"
 
 
 def cantidad(c: Concepto) -> str:
@@ -134,65 +82,6 @@ def tam(n: float) -> str:
 def esc(texto: object) -> str:
     return html.escape(str(texto), quote=True)
 
-
-# --------------------------------------------------------------------------------------------------
-# Log de solicitudes de LocalStack
-# --------------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Evento:
-    momento: datetime | None
-    servicio: str
-    operacion: str
-    estado: int
-
-
-_LINEA = re.compile(r"^(?:(?P<ts>\d{4}-\d\d-\d\dT[\d:.]+Z)\s+)?.*?\bAWS (?P<svc>[\w-]+)\.(?P<op>\w+) => (?P<st>\d{3})")
-_MOMENTO = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z$")
-
-
-def _momento(texto: str | None) -> datetime | None:
-    m = _MOMENTO.match(texto or "")
-    if not m:
-        return None
-    micro = (m.group(2) or "0")[:6].ljust(6, "0")  # Docker da nanosegundos; datetime solo llega a microsegundos
-    return datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(microsecond=int(micro), tzinfo=UTC)
-
-
-def parsear_logs(texto: str) -> list[Evento]:
-    """Una línea «AWS s3.PutObject => 200» por solicitud; la hora la pone `docker compose logs --timestamps`."""
-    eventos = []
-    for linea in texto.splitlines():
-        m = _LINEA.match(linea)
-        if m:
-            eventos.append(Evento(_momento(m["ts"]), m["svc"], m["op"], int(m["st"])))
-    return eventos
-
-
-@dataclass
-class Solicitudes:
-    total: int = 0
-    por_operacion: list[tuple[str, int, str]] = field(default_factory=list)  # (operación, n, grupo), de mayor a menor
-    por_grupo: dict[str, int] = field(default_factory=lambda: {g: 0 for g in GRUPOS})
-    errores: int = 0
-    otros_servicios: dict[str, int] = field(default_factory=dict)
-    primero: datetime | None = None
-    ultimo: datetime | None = None
-
-
-def resumir(eventos: list[Evento]) -> Solicitudes:
-    s3 = [e for e in eventos if e.servicio == "s3"]
-    r = Solicitudes(total=len(s3), errores=sum(1 for e in s3 if e.estado >= 400))
-    for op, n in Counter(e.operacion for e in s3).most_common():
-        g = clasificar(op)
-        r.por_operacion.append((op, n, g))
-        r.por_grupo[g] += n
-    r.otros_servicios = dict(Counter(e.servicio for e in eventos if e.servicio != "s3"))
-    horas = [e.momento for e in s3 if e.momento]
-    if horas:
-        r.primero, r.ultimo = min(horas), max(horas)
-    return r
 
 
 INTERVALOS = ((10, "10 segundos"), (30, "30 segundos"), (60, "1 minuto"), (300, "5 minutos"), (900, "15 minutos"),
@@ -234,30 +123,6 @@ def linea_de_tiempo(eventos: list[Evento], max_columnas: int = 40) -> tuple[str,
 # --------------------------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class Concepto:
-    clave: str
-    nombre: str
-    cantidad: float
-    unidad: str
-    tarifa: str
-    costo: float
-
-
-def calcular(t: Tarifas, *, put_list: float, get: float, gratis: float = 0, gb_almacenados: float,
-             gb_salida: float = 0) -> list[Concepto]:
-    cobrable = max(0.0, gb_salida - SALIDA_GRATIS_GB)
-    return [
-        Concepto("almacenamiento", "Almacenamiento", gb_almacenados, "GB-mes", f"{usd_tarifa(t.almacenamiento_gb_mes)} por GB-mes",
-                 gb_almacenados * t.almacenamiento_gb_mes),
-        Concepto("put_list", GRUPOS["put_list"], put_list, "solicitudes", f"{usd_tarifa(t.put_list_por_mil)} por 1.000",
-                 put_list / 1000 * t.put_list_por_mil),
-        Concepto("get", GRUPOS["get"], get, "solicitudes", f"{usd_tarifa(t.get_por_mil)} por 1.000", get / 1000 * t.get_por_mil),
-        Concepto("gratis", "DELETE y cancelaciones", gratis, "solicitudes", "gratis", 0.0),
-        Concepto("salida", "Transferencia de salida a internet", gb_salida, "GB",
-                 f"{usd_tarifa(t.salida_gb)} por GB", cobrable * t.salida_gb),
-    ]
-
 
 @dataclass(frozen=True)
 class Escenario:
@@ -277,9 +142,6 @@ def proyectar(t: Tarifas, e: Escenario) -> list[Concepto]:
         gb_salida=actualizaciones * e.mb_por_archivo / 1024 if e.fuera_de_aws else 0,
     )
 
-
-def total(conceptos: list[Concepto]) -> float:
-    return sum(c.costo for c in conceptos)
 
 
 # --------------------------------------------------------------------------------------------------

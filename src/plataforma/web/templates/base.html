@@ -50,6 +50,8 @@
       <a href="/salud" {% if seccion == "salud" %}aria-current="page"{% endif %}>{{ icono("salud") }}Salud</a>
       <a href="/gobernanza" {% if seccion == "gobernanza" %}aria-current="page"{% endif %}>{{ icono("escudo") }}Gobernanza</a>
       {% if admin %}<a href="/cargar" {% if seccion == "cargar" %}aria-current="page"{% endif %}>{{ icono("subir") }}Cargar datos</a>{% endif %}
+      {% if pendientes is not none %}<a href="/usuarios" {% if seccion == "usuarios" %}aria-current="page"{% endif %}>{{ icono("personas") }}Cuentas{% if pendientes %} <span class="insignia num" title="Solicitudes pendientes">{{ pendientes }}</span>{% endif %}</a>{% endif %}
+      {% if admin and hay_emulador() %}<a href="/recibo-aws" {% if seccion == "recibo" %}aria-current="page"{% endif %}>{{ icono("recibo") }}Recibo de AWS</a>{% endif %}
     </nav>
     <div class="buscador" role="search">
       {{ icono("buscar") }}
@@ -65,6 +67,7 @@
         {{ icono("luna", "tema-claro") }}{{ icono("sol", "tema-oscuro") }}
       </button>
       {% if con_sesion %}
+      <a class="icono-btn" href="/cuenta" aria-label="Mi cuenta" title="Mi cuenta{% if usuario %}: {{ usuario.nombre }}{% endif %}">{{ icono("persona") }}</a>
       <a class="icono-btn" href="/salir" aria-label="Cerrar sesión" title="Cerrar sesión">{{ icono("salir") }}</a>
       {% endif %}
     </div>
@@ -84,8 +87,16 @@
           <a href="/salud" {% if seccion == "salud" %}aria-current="page"{% endif %}><span>{{ icono("salud") }}Salud de las fuentes</span></a>
           <a href="/gobernanza" {% if seccion == "gobernanza" %}aria-current="page"{% endif %}><span>{{ icono("escudo") }}Gobernanza</span></a>
           {% if admin %}<a href="/cargar" {% if seccion == "cargar" %}aria-current="page"{% endif %}><span>{{ icono("subir") }}Cargar datos</span></a>{% endif %}
+          {% if pendientes is not none %}<a href="/usuarios" {% if seccion == "usuarios" %}aria-current="page"{% endif %}><span>{{ icono("personas") }}Cuentas</span>{% if pendientes %}<span class="insignia num" title="Solicitudes pendientes">{{ pendientes }}</span>{% endif %}</a>{% endif %}
+          {% if admin and (hay_emulador() or seccion == "recibo") %}<a href="/recibo-aws" {% if seccion == "recibo" %}aria-current="page"{% endif %}><span>{{ icono("recibo") }}Recibo de AWS</span></a>{% endif %}
         </nav>
       </div>
+      {% if usuario and con_sesion %}
+      <div class="cuenta-lateral">
+        <span class="rotulo">Tu cuenta</span>
+        <a href="/cuenta" {% if seccion == "cuenta" %}aria-current="page"{% endif %}><b>{{ usuario.nombre }}</b><small>{{ usuario.etiqueta_rol }}</small></a>
+      </div>
+      {% endif %}
       {% block lateral %}{% endblock %}
       {% if lateral and lateral.recientes %}
       <div>
@@ -121,7 +132,8 @@
 
     <footer class="pie">
       <span>plataforma-datos · Facultad de Estadística, Universidad Santo Tomás</span>
-      <span><a href="/docs">Documentación de la API</a> · Software libre</span>
+      <span class="pie-legal"><a href="/terminos">Términos y Condiciones</a> · <a href="/privacidad">Privacidad y datos personales</a> ·
+        <a href="/cookies">Cookies</a> · <a href="/docs">Documentación de la API</a></span>
     </footer>
   </div>
 </div>

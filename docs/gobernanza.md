@@ -1,7 +1,9 @@
 # Gobernanza de datos
 
 Este documento describe el modelo de gobernanza de plataforma-datos: qué se gobierna, con qué roles y
-reglas, cómo se ve en la plataforma y por qué se eligió esta solución frente a otras herramientas.
+reglas, cómo se ve en la plataforma y por qué se eligió esta solución frente a otras herramientas. Trata los
+datos personales que traen los datasets; los de las personas que usan la plataforma (términos, privacidad,
+cookies y prueba de la aceptación) están en [cumplimiento-legal.md](cumplimiento-legal.md).
 
 ## Qué cubre
 

@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block titulo %}Cuentas{% endblock %}
+{% block contenido %}
+<header class="encabezado">
+  <h1>Cuentas</h1>
+  <p class="lead">{% if actor.es_admin %}Aprueba las solicitudes, cambia roles y permisos, y desactiva cuentas.{% else %}Como
+    docente, apruebas las solicitudes de tus estudiantes y decides quién puede usar la API desde R o Python.{% endif %}</p>
+</header>
+{% if aviso %}<div class="aviso-info" role="status">{{ aviso }}</div>{% endif %}
+{% if error %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+{% if enlace %}
+<div class="clave-nueva" role="status">
+  <b>Enlace para que {{ enlace_para.nombre }} ponga una contraseña nueva.</b>
+  <div class="comando"><code id="enlace-unico">{{ enlace }}</code><button class="btn chico" type="button" data-copiar="enlace-unico">Copiar</button></div>
+  <span class="tenue">Sirve una sola vez y vence en {{ horas_enlace }} horas. Entrégaselo por un medio privado; no lo volveremos a
+    mostrar. Al usarlo se cierran sus sesiones.</span>
+</div>
+{% endif %}
+
+<div class="barra-usuarios">
+  <nav class="pestanas" aria-label="Estado de las cuentas">
+    {% for e in ("pendiente", "activa", "desactivada") %}
+    <a href="/usuarios?estado={{ e }}{% if curso %}&curso={{ curso | urlencode }}{% endif %}" {% if e == estado %}aria-current="page"{% endif %}>
+      {{ {"pendiente": "Pendientes", "activa": "Activas", "desactivada": "Desactivadas"}[e] }}
+      <span class="insignia num">{{ conteos.get(e, 0) }}</span></a>
+    {% endfor %}
+  </nav>
+  <form class="formulario-linea" method="get" action="/usuarios">
+    <input type="hidden" name="estado" value="{{ estado }}">
+    <label>Curso o grupo
+      <input class="campo" name="curso" list="cursos" value="{{ curso }}" placeholder="Todos"></label>
+    <datalist id="cursos">{% for c in cursos %}<option value="{{ c }}">{% endfor %}</datalist>
+    <button class="btn" type="submit">Filtrar</button>
+  </form>
+  {% if actor.es_admin %}<a class="btn" href="/usuarios/auditoria">Auditoría</a>{% endif %}
+</div>
+
+{% if not lista %}
+<div class="vacio-grande"><b>No hay cuentas en esta lista.</b>
+  <span>{% if estado == "pendiente" %}Cuando alguien solicite una cuenta en /registro aparecerá aquí.{% else %}Prueba con otra pestaña o quita el filtro.{% endif %}</span></div>
+{% elif estado == "pendiente" %}
+<form method="post" action="/usuarios/aprobar">
+  <input type="hidden" name="estado" value="{{ estado }}"><input type="hidden" name="curso" value="{{ curso }}">
+  <div class="tabla-scroll" role="region" tabindex="0" aria-label="Solicitudes pendientes">
+    <table class="tabla-usuarios">
+      <thead><tr><th scope="col"><span class="solo-lector">Elegir</span></th><th scope="col">Persona</th><th scope="col">Vínculo</th><th scope="col">Solicitó</th><th scope="col"></th></tr></thead>
+      <tbody>
+      {% for u in lista %}{% set a = acciones[u.id] %}
+        <tr>
+          <td>{% if "aprobar" in a %}<input type="checkbox" name="ids" value="{{ u.id }}" aria-label="Elegir a {{ u.nombre }}">{% endif %}</td>
+          <td><b>{{ u.nombre }}</b><div class="tenue">{{ u.correo }}</div></td>
+          <td>{{ VINCULOS[u.vinculo] }}{% if u.curso %}<div class="tenue">{{ u.curso }}</div>{% endif %}</td>
+          <td>{{ u.creada_en | hace }}</td>
+          <td>{% if "aprobar:admin" in a %}<button class="btn chico" type="submit" formaction="/usuarios/{{ u.id }}" name="accion" value="aprobar_admin"
+                data-confirmar="{{ u.nombre }} podrá cargar, editar y eliminar datos y gestionar cuentas. ¿Aprobar como administrador?">Aprobar como administrador</button>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="botonera">
+    <label class="casilla-linea"><input type="checkbox" name="api" value="1"> Dar también el permiso de API</label>
+    <button class="btn primario" type="submit" name="accion" value="aprobar">Aprobar las elegidas</button>
+    <button class="btn" type="submit" name="accion" value="rechazar" data-confirmar="Las solicitudes rechazadas se borran en 30 días. ¿Rechazar las elegidas?">Rechazar las elegidas</button>
+  </div>
+</form>
+{% else %}
+<div class="tabla-scroll" role="region" tabindex="0" aria-label="Cuentas">
+  <table class="tabla-usuarios">
+    <thead><tr><th scope="col">Persona</th><th scope="col">Rol y permisos</th><th scope="col">Vínculo</th><th scope="col">Actividad</th><th scope="col">Acciones</th></tr></thead>
+    <tbody>
+    {% for u in lista %}{% set a = acciones[u.id] %}
+      <tr>
+        <td><b>{{ u.nombre }}</b><div class="tenue">{{ u.correo }}</div></td>
+        <td>{{ NOMBRE_ROL[u.rol] }}
+          {% for p in u.permisos | sort %}<span class="chip capa">{{ {"docente": "Docente", "api": "API"}[p] }}</span>{% endfor %}</td>
+        <td>{{ VINCULOS[u.vinculo] }}{% if u.curso %}<div class="tenue">{{ u.curso }}</div>{% endif %}</td>
+        <td><div class="tenue">{% if u.ultimo_ingreso %}Ingresó {{ u.ultimo_ingreso | hace }}{% else %}Nunca ha ingresado{% endif %}</div>
+          {% if u.aprobada_por and aprobadores.get(u.aprobada_por) %}<div class="tenue">Aprobó {{ aprobadores[u.aprobada_por] }}</div>{% endif %}</td>
+        <td class="acciones-cuenta">
+          {% set roles_posibles = ROLES | select("in", a | map("replace", "rol:", "") | list) | list %}
+          {% if roles_posibles %}
+          <form method="post" action="/usuarios/{{ u.id }}">
+            <input type="hidden" name="accion" value="rol"><input type="hidden" name="estado" value="{{ estado }}"><input type="hidden" name="curso" value="{{ curso }}">
+            <label class="solo-lector" for="rol-{{ u.id }}">Rol nuevo</label>
+            <select class="campo" id="rol-{{ u.id }}" name="rol">{% for r in roles_posibles %}<option value="{{ r }}">{{ NOMBRE_ROL[r] }}</option>{% endfor %}</select>
+            <button class="btn chico" type="submit" data-confirmar="Cambiar el rol cierra las sesiones de {{ u.nombre }}. ¿Continuar?">Cambiar rol</button>
+          </form>
+          {% endif %}
+          {% for permiso, etiqueta in (("docente", "de docente"), ("api", "de API")) if ("permiso_" ~ permiso) in a %}
+          <form method="post" action="/usuarios/{{ u.id }}">
+            <input type="hidden" name="accion" value="{{ permiso }}"><input type="hidden" name="estado" value="{{ estado }}"><input type="hidden" name="curso" value="{{ curso }}">
+            <input type="hidden" name="valor" value="{{ '0' if permiso in u.permisos else '1' }}">
+            <button class="btn chico" type="submit">{{ "Quitar" if permiso in u.permisos else "Dar" }} permiso {{ etiqueta }}</button>
+          </form>
+          {% endfor %}
+          {% for accion, etiqueta, confirmar in (("restablecer", "Enlace para nueva contraseña", ""),
+                                                 ("cerrar_sesiones", "Cerrar sus sesiones", ""),
+                                                 ("desactivar", "Desactivar", "La persona no podrá ingresar y sus claves de API dejarán de servir. ¿Desactivar la cuenta?"),
+                                                 ("reactivar", "Reactivar", "")) if accion in a %}
+          <form method="post" action="/usuarios/{{ u.id }}">
+            <input type="hidden" name="accion" value="{{ accion }}"><input type="hidden" name="estado" value="{{ estado }}"><input type="hidden" name="curso" value="{{ curso }}">
+            <button class="btn chico" type="submit"{% if confirmar %} data-confirmar="{{ confirmar }}"{% endif %}>{{ etiqueta }}</button>
+          </form>
+          {% endfor %}
+          {% if not a %}<span class="tenue">{% if u.id == actor.id %}Tu cuenta{% else %}Sin acciones para ti{% endif %}</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<section class="leyenda" aria-label="Cómo funcionan los roles">
+  <b>Roles y permisos</b>
+  <span><b>Usuario final:</b> consulta, filtra y descarga los datasets. Con el permiso de API, además crea claves para R o Python.</span>
+  <span><b>Docente</b> (permiso de un usuario final): aprueba las solicitudes de estudiantes, les da o quita el permiso de API y
+    desactiva a los que aprobó.</span>
+  <span><b>Administrador:</b> además carga, edita y elimina datos y gestiona todas las cuentas, salvo las de superadministración.</span>
+  <span><b>Superadministrador:</b> todo lo anterior, también sobre otros superadministradores. Nadie puede cambiar su propio rol
+    ni desactivarse, y siempre queda al menos un superadministrador activo.</span>
+</section>
+{% endblock %}

@@ -1,0 +1,24 @@
+{# Las dos casillas de aceptación y el aviso corto de privacidad (Ley 1581 de 2012, arts. 9 y 12).
+   Son independientes y nunca vienen marcadas. `finalidad` dice para qué se usan los datos de ese formulario.
+   `condicion` es el campo que, al llenarse, vuelve obligatorias las casillas: el servidor las exige igual. #}
+{% macro casillas_consentimiento(finalidad, condicion="") -%}
+{% set L = legal() -%}
+<fieldset class="consentimiento"{% if condicion %} data-si-campo="{{ condicion }}"{% endif %}>
+  <legend>Antes de continuar</legend>
+  <p class="aviso-corto"><b>{{ L.responsable.nombre }}</b> tratará tus datos personales para {{ finalidad }}. No pedimos datos
+    sensibles. Puedes conocer, actualizar, rectificar o suprimir tus datos y revocar tu autorización escribiendo a
+    <b>{{ L.responsable.correo or L.no_definido }}</b>. Todo el detalle está en la
+    <a href="{{ L.privacidad.ruta }}" target="_blank" rel="noopener">Política de Tratamiento de Datos Personales</a>.</p>
+  <label class="casilla">
+    <input type="checkbox" name="acepto_terminos" value="1"{% if not condicion %} required{% endif %}>
+    <span>Acepto los <a href="{{ L.terminos.ruta }}" target="_blank" rel="noopener">Términos y Condiciones</a>
+      (versión {{ L.terminos.version }}).</span>
+  </label>
+  <label class="casilla">
+    <input type="checkbox" name="acepto_datos" value="1"{% if not condicion %} required{% endif %}>
+    <span>He leído la <a href="{{ L.privacidad.ruta }}" target="_blank" rel="noopener">Política de Tratamiento de Datos
+      Personales</a> (versión {{ L.privacidad.version }}) y autorizo, de forma previa, expresa e informada, el tratamiento de
+      mis datos personales para {{ finalidad }}.</span>
+  </label>
+</fieldset>
+{%- endmacro %}

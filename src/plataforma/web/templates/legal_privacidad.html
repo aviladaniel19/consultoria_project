@@ -1,0 +1,285 @@
+{% extends "legal_base.html" %}
+{% macro dato(valor) %}{{ valor or legal().no_definido }}{% endmacro %}
+{% set L = legal() %}
+{% set doc = L.privacidad %}
+{% set r = L.responsable %}
+{% block cuerpo %}
+<nav class="indice-legal" aria-label="En esta página">
+  <ol>
+    <li><a href="#responsable">Quién es el responsable</a></li>
+    <li><a href="#marco">Marco legal y principios</a></li>
+    <li><a href="#datos">Qué datos recogemos: necesarios y opcionales</a></li>
+    <li><a href="#finalidades">Para qué los usamos</a></li>
+    <li><a href="#autorizacion">Autorización y su prueba</a></li>
+    <li><a href="#proteccion">Cómo los almacenamos y protegemos</a></li>
+    <li><a href="#conservacion">Cuánto tiempo los conservamos</a></li>
+    <li><a href="#terceros">Con quién los compartimos</a></li>
+    <li><a href="#datos-cargados">Datos personales dentro de los datasets que se cargan</a></li>
+    <li><a href="#derechos">Tus derechos</a></li>
+    <li><a href="#ejercer">Cómo consultar, actualizar, corregir o suprimir tus datos</a></li>
+    <li><a href="#revocar">Cómo revocar tu autorización</a></li>
+    <li><a href="#reclamos">Consultas y reclamos: canales y plazos</a></li>
+    <li><a href="#vigencia">Vigencia y cambios</a></li>
+  </ol>
+</nav>
+
+<section id="responsable">
+  <h2>1. Quién es el responsable</h2>
+  <p>El <b>responsable del tratamiento</b> de los datos personales de las personas que usan la plataforma-datos es:</p>
+  <dl class="contacto-legal">
+    <dt>Responsable</dt><dd>{{ dato(r.nombre) }}{% if r.nit %} · NIT {{ r.nit }}{% endif %}</dd>
+    <dt>Área que atiende consultas y reclamos</dt><dd>{{ dato(r.area) }}</dd>
+    <dt>Domicilio y dirección</dt><dd>{{ dato(r.direccion) }}</dd>
+    <dt>Correo electrónico</dt><dd>{{ dato(r.correo) }}</dd>
+    <dt>Teléfono</dt><dd>{{ dato(r.telefono) }}</dd>
+  </dl>
+  <p class="tenue">Esta Política complementa los <a href="{{ L.terminos.ruta }}">Términos y Condiciones</a> y la
+    <a href="{{ L.cookies.ruta }}">Política de Cookies</a>.</p>
+</section>
+
+<section id="marco">
+  <h2>2. Marco legal y principios</h2>
+  <p>Tratamos los datos conforme al artículo 15 de la Constitución (habeas data), la <b>Ley 1581 de 2012</b>, el
+    <b>Decreto 1074 de 2015</b> (capítulo 25, que compila el Decreto 1377 de 2013) y las instrucciones de la Superintendencia
+    de Industria y Comercio (SIC). Aplicamos los principios de la Ley 1581, art. 4: legalidad, finalidad, libertad, veracidad,
+    transparencia, acceso y circulación restringida, seguridad y confidencialidad. Aplicamos también el principio de
+    <b>minimización</b>: pedimos solo lo indispensable para prestar el servicio y marcamos lo que es opcional.</p>
+</section>
+
+<section id="datos">
+  <h2>3. Qué datos recogemos: necesarios y opcionales</h2>
+  <p>Distinguimos lo que <b>necesitamos</b> para prestar el servicio de lo que es <b>opcional</b>. No recogemos datos
+    sensibles, datos de niños, niñas o adolescentes, ubicación, datos biométricos ni información para publicidad o perfilamiento.</p>
+  <div class="fichas-legales">
+    <article class="ficha-legal" aria-label="Clave de acceso">
+      <header><b>Clave de acceso</b> <span class="chip ">Necesario</span></header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>Autenticarte.</dd>
+        <dt>Dónde queda</dt><dd>Solo en tu navegador (cookie de sesión) y en la configuración del servidor. La Plataforma no la guarda en su base de datos.</dd>
+        <dt>Cuánto tiempo</dt><dd>Hasta {{ L.sesion_dias }} días, o hasta que cierres sesión.</dd>
+      </dl>
+    </article>
+    <article class="ficha-legal" aria-label="Huella de tu clave, versión aceptada y fecha">
+      <header><b>Huella de tu clave, versión aceptada y fecha</b> <span class="chip ">Necesario</span></header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>Probar que aceptaste y que autorizaste (Ley 1581, art. 9).</dd>
+        <dt>Dónde queda</dt><dd>Base de datos, en un registro al que solo se agrega. No incluye la clave, tu IP ni tu navegador.</dd>
+        <dt>Cuánto tiempo</dt><dd>{{ L.pruebas_anios }} años desde tu última aceptación o revocación.</dd>
+      </dl>
+    </article>
+    <article class="ficha-legal" aria-label="Nombre o alias de quien escribe una nota («Quién escribe»)">
+      <header><b>Nombre o alias de quien escribe una nota («Quién escribe»)</b> <span class="chip ">Necesario para escribir una nota</span></header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>Saber quién escribió cada nota de la bitácora (trazabilidad).</dd>
+        <dt>Dónde queda</dt><dd>Base de datos. Lo ven todas las personas con acceso a la Plataforma.</dd>
+        <dt>Cuánto tiempo</dt><dd>Mientras exista el dataset, o hasta que pidas suprimirlo.</dd>
+      </dl>
+    </article>
+    <article class="ficha-legal" aria-label="Texto de las notas">
+      <header><b>Texto de las notas</b> <span class="chip ">Necesario para escribir una nota</span></header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>Documentar los datos y las decisiones sobre ellos.</dd>
+        <dt>Dónde queda</dt><dd>Base de datos, visible como el anterior. No escribas datos personales de otras personas.</dd>
+        <dt>Cuánto tiempo</dt><dd>Mientras exista el dataset.</dd>
+      </dl>
+    </article>
+    <article class="ficha-legal" aria-label="Correo institucional de contacto de un dataset">
+      <header><b>Correo institucional de contacto de un dataset</b> <span class="chip ok">Opcional</span></header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>Metadato de contacto que exige el portal de datos abiertos.</dd>
+        <dt>Dónde queda</dt><dd>Catálogo y archivo de configuración de la fuente; lo ven las personas con acceso, incluida la API. Recomendamos un buzón genérico, no tu correo personal.</dd>
+        <dt>Cuánto tiempo</dt><dd>Mientras exista el dataset, o hasta que pidas cambiarlo.</dd>
+      </dl>
+    </article>
+    <article class="ficha-legal" aria-label="Responsable del dato y custodio técnico">
+      <header><b>Responsable del dato y custodio técnico</b> <span class="chip ok">Opcional</span></header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>Gobernanza: saber quién responde por un dataset.</dd>
+        <dt>Dónde queda</dt><dd>Catálogo, visible como el anterior. Recomendamos registrar la dependencia o el cargo, no una persona.</dd>
+        <dt>Cuánto tiempo</dt><dd>Mientras exista el dataset.</dd>
+      </dl>
+    </article>
+    <article class="ficha-legal" aria-label="Dirección IP y direcciones visitadas">
+      <header><b>Dirección IP y direcciones visitadas</b> <span class="chip ">Automático</span></header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>Seguridad: limitar los intentos fallidos de clave; operar y diagnosticar el servicio.</dd>
+        <dt>Dónde queda</dt><dd>En la memoria del servidor (hasta 15 minutos) para el límite de intentos. Los registros de acceso los guarda el proveedor de alojamiento e incluyen las direcciones visitadas, también los filtros que escribas.</dd>
+        <dt>Cuánto tiempo</dt><dd>Según el proveedor de alojamiento.</dd>
+      </dl>
+    </article>
+    <article class="ficha-legal" aria-label="Preferencia de tema claro u oscuro">
+      <header><b>Preferencia de tema claro u oscuro</b> <span class="chip ok">Opcional</span></header>
+      <dl class="contacto-legal">
+        <dt>Para qué</dt><dd>Recordar tu elección.</dd>
+        <dt>Dónde queda</dt><dd>Solo en tu navegador; no llega al servidor.</dd>
+        <dt>Cuánto tiempo</dt><dd>Hasta que la borres.</dd>
+      </dl>
+    </article>
+  </div>
+</section>
+
+<section id="finalidades">
+  <h2>4. Para qué los usamos</h2>
+  <ul>
+    <li>Autenticarte y mantener tu sesión.</li>
+    <li>Prestar el servicio: cargar, publicar, documentar y consultar datasets.</li>
+    <li>Dejar trazabilidad de quién escribió cada nota y de los cambios sobre los datos (auditoría).</li>
+    <li>Proteger la Plataforma contra el abuso y diagnosticar fallas.</li>
+    <li>Cumplir la ley y demostrar que tienes una autorización vigente.</li>
+  </ul>
+  <p><b>No</b> usamos tus datos para publicidad, perfilamiento, decisiones automatizadas sobre ti, ni los vendemos o cedemos
+    para fines de terceros.</p>
+</section>
+
+<section id="autorizacion">
+  <h2>5. Autorización y su prueba</h2>
+  <ul>
+    <li>Pedimos tu autorización <b>previa, expresa e informada</b> con una casilla propia, separada de la que acepta los Términos.
+      Nunca viene marcada, y sin ella no se avanza. Antes de marcarla puedes leer esta Política.</li>
+    <li>Cada vez que aceptas, guardamos qué versión de cada texto aceptaste, cuándo y en qué pantalla (ingreso, nueva versión,
+      nota de la bitácora o publicación de un dataset), junto con la huella de tu clave.</li>
+    <li>La autorización cubre las finalidades del apartado 4. Si cambian de manera relevante, te pediremos una nueva.</li>
+    <li>Los datos que se cargan <i>dentro de los datasets</i> no se autorizan con estas casillas: ver el apartado 9.</li>
+  </ul>
+</section>
+
+<section id="proteccion">
+  <h2>6. Cómo los almacenamos y protegemos</h2>
+  <p>Los datos se guardan en una base de datos PostgreSQL. Aplicamos, entre otras, estas medidas:</p>
+  <ul>
+    <li>Acceso solo con clave, con roles de lectura y de administración; el servicio queda cerrado si no hay claves configuradas.</li>
+    <li>La cookie de sesión es <span class="mono">HttpOnly</span> y <span class="mono">SameSite=Strict</span>, y se marca
+      <span class="mono">Secure</span> cuando la Plataforma se sirve por HTTPS.</li>
+    <li>Límite de intentos fallidos de clave por dirección IP y rechazo de escrituras que lleguen desde otro sitio (CSRF).</li>
+    <li>El registro de aceptaciones solo admite inserciones; la base de datos rechaza modificarlo o borrarlo.</li>
+    <li>Los datos personales de los datasets pueden seudonimizarse (SHA-256 con una clave secreta) o enmascararse al publicar, y los
+      perfiles estadísticos de esas columnas guardan solo conteos.</li>
+    <li>La aplicación corre sin privilegios de administrador y las claves y secretos viven en la configuración del servidor,
+      no en el código.</li>
+  </ul>
+  <p>Ningún sistema es infalible. Si ocurre un incidente que afecte tus datos personales, lo gestionaremos según la ley y, cuando
+    corresponda, lo informaremos a la SIC y a los titulares afectados.</p>
+</section>
+
+<section id="conservacion">
+  <h2>7. Cuánto tiempo los conservamos</h2>
+  <ul>
+    <li><b>Cookies de sesión:</b> hasta {{ L.sesion_dias }} días o hasta que cierres sesión.</li>
+    <li><b>Registro de aceptaciones:</b> {{ L.pruebas_anios }} años desde tu última aceptación o revocación, para poder demostrar la
+      autorización mientras pueda ser reclamada.</li>
+    <li><b>Notas, correo de contacto, responsable y custodio:</b> mientras exista el dataset al que pertenecen; al eliminarlo se
+      borran. Puedes pedir antes su corrección o supresión (apartado 11).</li>
+    <li><b>Memoria de intentos de clave:</b> hasta 15 minutos.</li>
+    <li><b>Registros de acceso del proveedor de alojamiento:</b> según su política.</li>
+  </ul>
+  <p>Cuando se vence un plazo, los datos se suprimen o se anonimizan. Hoy el administrador ejecuta ese borrado; la Plataforma no lo
+    hace sola.</p>
+</section>
+
+<section id="terceros">
+  <h2>8. Con quién los compartimos</h2>
+  <p>No vendemos datos personales. Pueden tener acceso a ellos:</p>
+  <ul>
+    <li><b>Las demás personas con acceso a la Plataforma</b> ven el nombre o alias de quien escribió una nota y los metadatos de
+      contacto de cada dataset.</li>
+    <li><b>Autoridades</b>, cuando una norma o una orden lo exija.</li>
+    <li><b>Encargados y terceros</b> que nos prestan infraestructura, bajo las condiciones que se indican:</li>
+  </ul>
+  <div class="fichas-legales">
+    {% for t in L.terceros %}
+    <article class="ficha-legal" aria-label="{{ t.nombre }}">
+      <header><b>{{ t.nombre }}</b> <span class="chip">{{ t.rol }}</span></header>
+      <dl class="contacto-legal">
+        <dt>Qué recibe</dt><dd>{{ t.recibe }}</dd>
+        <dt>Dónde</dt><dd>{{ t.ubicacion }}</dd>
+        <dt>Cuándo</dt><dd>{{ t.cuando }}</dd>
+      </dl>
+    </article>
+    {% endfor %}
+  </div>
+  <p><b>Transmisión internacional.</b> Algunos de esos proveedores operan fuera de Colombia. Al autorizar esta Política autorizas
+    esa transmisión, que hacemos para prestar el servicio y exigiendo a los proveedores que traten los datos con un nivel de
+    protección adecuado (Ley 1581 de 2012, art. 26, y Decreto 1074 de 2015, cap. 25).</p>
+</section>
+
+<section id="datos-cargados">
+  <h2>9. Datos personales dentro de los datasets que se cargan</h2>
+  <p>Los archivos y APIs que se cargan pueden contener datos personales de personas que <i>no</i> usan la Plataforma. Quien los carga
+    es responsable de tener autorización o una base legal (ver el apartado 5 de los
+    <a href="{{ L.terminos.ruta }}#datos-cargados">Términos</a>); la Plataforma presta la infraestructura y ofrece herramientas
+    de gobernanza: declarar finalidad y base legal, detectar columnas con datos personales, y seudonimizarlas o enmascararlas al
+    publicar. La detección es automática y <b>no es completa</b>. Si crees que un dataset publica tus datos personales sin
+    autorización, escríbenos por los canales del apartado 13 y lo revisaremos con prioridad.</p>
+</section>
+
+<section id="derechos">
+  <h2>10. Tus derechos</h2>
+  <p>Como titular de datos personales, la Ley 1581 de 2012 (art. 8) te da derecho a:</p>
+  <ul>
+    <li>conocer, actualizar y rectificar tus datos;</li>
+    <li>solicitar prueba de la autorización que diste;</li>
+    <li>ser informado del uso que se ha dado a tus datos, si lo pides;</li>
+    <li>presentar quejas ante la Superintendencia de Industria y Comercio por infracciones a la ley;</li>
+    <li>revocar la autorización y solicitar la supresión de tus datos, cuando no se respeten los principios, derechos y garantías
+      o cuando no exista un deber legal o contractual de conservarlos;</li>
+    <li>acceder de forma gratuita a tus datos personales.</li>
+  </ul>
+</section>
+
+<section id="ejercer">
+  <h2>11. Cómo consultar, actualizar, corregir o suprimir tus datos</h2>
+  <ol>
+    <li>Escribe a <b>{{ dato(r.correo) }}</b> desde un medio que nos permita identificarte, indicando qué quieres hacer y, si
+      puedes, en qué dataset o nota aparece tu nombre o correo.</li>
+    <li><b>Consultar.</b> Te enviamos cuáles de tus datos tenemos: notas en las que figuras como autor, metadatos de contacto en los
+      que apareces y, si nos das tu clave de acceso por un medio seguro, el registro de tus aceptaciones.</li>
+    <li><b>Actualizar o corregir.</b> Quien administra la Plataforma corrige el nombre, el correo o el dato que indiques.</li>
+    <li><b>Suprimir.</b> Sustituimos tu nombre en las notas por «Autor retirado» y quitamos tu correo de los metadatos. No podemos
+      suprimir el registro de aceptaciones mientras tengamos el deber de demostrar la autorización (apartado 7).</li>
+  </ol>
+</section>
+
+<section id="revocar">
+  <h2>12. Cómo revocar tu autorización</h2>
+  <p>Puedes revocar tu autorización y los Términos en cualquier momento, siempre que no exista un deber legal o contractual de
+    permanecer en la base de datos. Revocar significa que <b>cerramos tu sesión y no podrás volver a usar la Plataforma</b> hasta
+    que aceptes de nuevo, porque sin tratar tu clave y tu aceptación no podemos prestarte el servicio.</p>
+  {% if puede_revocar %}
+  <form method="post" action="/privacidad/revocar" class="revocar">
+    <p>Tienes una sesión abierta. Si revocas, quedará constancia de la revocación y se cerrará tu sesión.</p>
+    <button class="btn peligro-suave" type="submit">Revocar mi autorización y cerrar sesión</button>
+  </form>
+  {% else %}
+  <p class="tenue">Ingresa con tu clave para ver aquí el botón de revocación, o escribe a <b>{{ dato(r.correo) }}</b>.</p>
+  {% endif %}
+</section>
+
+<section id="reclamos">
+  <h2>13. Consultas y reclamos: canales y plazos</h2>
+  <ul>
+    <li><b>Canales:</b> correo <b>{{ dato(r.correo) }}</b>; teléfono <b>{{ dato(r.telefono) }}</b>; dirección
+      <b>{{ dato(r.direccion) }}</b>. Atiende: {{ dato(r.area) }}.</li>
+    <li><b>Consultas:</b> las respondemos en máximo <b>10 días hábiles</b>. Si no podemos, te avisamos el motivo y la nueva fecha,
+      que no superará 5 días hábiles más (Ley 1581, art. 14).</li>
+    <li><b>Reclamos</b> (corrección, actualización, supresión o presunto incumplimiento): incluye tu identificación, la
+      descripción de los hechos, tu dirección y los documentos que quieras aportar. Si falta algo te lo pedimos dentro de los 5 días
+      siguientes; si no lo aportas en 2 meses, entendemos que desististe. Una vez completo, marcamos el dato como «reclamo en
+      trámite» en máximo 2 días hábiles y lo resolvemos en máximo <b>15 días hábiles</b>, prorrogables por 8 días hábiles más
+      con aviso (Ley 1581, art. 15).</li>
+    <li>Si no estás conforme con la respuesta puedes presentar una queja ante la <b>Superintendencia de Industria y Comercio</b>
+      (<span class="mono">www.sic.gov.co</span>), después de haber agotado este trámite.</li>
+  </ul>
+</section>
+
+<section id="vigencia">
+  <h2>14. Vigencia y cambios</h2>
+  <ul>
+    <li>Esta Política rige desde su publicación (versión {{ doc.version }}) y la base de datos de usuarios se mantiene mientras
+      exista el servicio y subsista su finalidad.</li>
+    <li>Si cambia de manera relevante (nuevas finalidades, nuevos terceros o cambios en tus derechos), la Plataforma te mostrará
+      qué cambió y te pedirá una nueva autorización en tu siguiente visita. Las versiones anteriores se conservan y se pueden pedir
+      por los canales de contacto.</li>
+    <li>Cuando la ley lo exija, la base de datos se inscribe en el Registro Nacional de Bases de Datos.</li>
+  </ul>
+</section>
+{% endblock %}

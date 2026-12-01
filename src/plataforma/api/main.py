@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import os
-import secrets
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 from uuid import UUID
@@ -21,8 +20,8 @@ from fastapi.security import APIKeyHeader
 from sqlalchemy import Connection, make_url, text
 from sqlalchemy.exc import OperationalError
 
-from .. import consultas, gobernanza, privacidad
-from ..config import acceso_abierto, claves_acceso, get_settings, split_csv
+from .. import almacen, consultas, gobernanza, privacidad, usuarios
+from ..config import acceso_abierto, claves_compartidas, get_settings, split_csv
 from ..quality.mintic import servicio as calidad_mintic
 from ..registry.models import SourceSpec
 from ..seguridad import intentos_clave, peticion_no_permitida
@@ -54,9 +53,16 @@ async def lifespan(_: FastAPI):
         raise SystemExit(3) from None          # sin base de datos no hay servicio: salir sin traceback
     if acceso_abierto():
         log.warning("Modo abierto_local: no se pide ingreso. Solo para este equipo; no lo publiques en una red.")
-    elif not claves_acceso():
-        log.error("No hay claves configuradas: el servicio queda cerrado. Define PLATAFORMA_API_KEYS y "
-                  "PLATAFORMA_ADMIN_KEYS, o PLATAFORMA_ACCESO=abierto_local solo en tu equipo.")
+    else:
+        with get_engine().begin() as conn:
+            usuarios.purgar(conn)
+            sin_superadmin = not usuarios.hay_superadmin(conn)
+        if sin_superadmin:
+            log.error("No hay ningún superadministrador activo: nadie puede aprobar cuentas. Crea uno con "
+                      "`plataforma crear-superadmin --correo ... --nombre ...`.")
+    if claves_compartidas():
+        log.warning("PLATAFORMA_API_KEYS y PLATAFORMA_ADMIN_KEYS ya no dan acceso: cada persona crea su clave en «Mi "
+                    "cuenta». Bórralas del .env o de las variables del servidor.")
     yield
 
 
@@ -64,7 +70,8 @@ app = FastAPI(
     title="Plataforma de datos",
     version="0.1.0",
     description="Catálogo de fuentes, ejecuciones, calidad y datasets modelados. "
-                "Todos los endpoints salvo /health piden la cabecera X-API-Key.",
+                "Todos los endpoints salvo /health piden la cabecera X-API-Key con una clave personal, que cada "
+                "cuenta crea en «Mi cuenta» de la web. La clave tiene los permisos de la cuenta y vence.",
     lifespan=lifespan,
 )
 if origins := split_csv(get_settings().cors_origins):
@@ -77,33 +84,41 @@ if origins := split_csv(get_settings().cors_origins):
 async def mismo_sitio(request: Request, call_next):
     if motivo := peticion_no_permitida(request.method, request.url.path, request.headers):
         return PlainTextResponse(motivo, 403)
+    # quién origina las solicitudes a S3 de esta petición (recibo de AWS); la cuenta se completa al identificarla
+    almacen.uso.set(almacen.Uso("api" if request.headers.get("x-api-key") else "web"))
     return await call_next(request)
 
 
 _api_key = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def require_key(request: Request, key: str | None = Security(_api_key)) -> None:
-    """Exige una clave de PLATAFORMA_API_KEYS o PLATAFORMA_ADMIN_KEYS, salvo en modo abierto_local.
+def _buscar_clave(key: str) -> usuarios.Usuario | None:
+    with get_engine().begin() as conn:
+        return usuarios.usuario_de_clave_api(conn, key)
+
+
+def require_key(request: Request, key: str | None = Security(_api_key)) -> usuarios.Usuario:
+    """La cuenta dueña de la clave personal de X-API-Key, salvo en modo abierto_local. La clave tiene los permisos que
+    la cuenta tenga hoy: si la desactivan, le quitan el permiso «api» o la clave vence, deja de servir.
     Tras varias claves incorrectas desde una misma IP responde 429 un rato (contra la fuerza bruta)."""
     if acceso_abierto():
-        return
-    keys = claves_acceso()
+        return usuarios.LOCAL
     ip = request.client.host if request.client else "desconocida"
     if espera := intentos_clave.bloqueado(ip):
         raise HTTPException(429, "demasiadas claves incorrectas; intenta más tarde",
                             headers={"Retry-After": str(espera)})
-    if not key or not any(secrets.compare_digest(key, k) for k in keys):
+    u = _buscar_clave(key) if key else None
+    if u is None:
         if key:                               # solo cuenta como intento una clave equivocada
             intentos_clave.fallo(ip)
-        raise HTTPException(401, "falta la cabecera X-API-Key o la clave no es válida",
+        raise HTTPException(401, "falta la cabecera X-API-Key o la clave no es válida, venció o fue revocada",
                             headers={"WWW-Authenticate": "APIKey"})
+    almacen.uso_actual().cuenta = u.id
+    return u
 
 
-def es_administracion(key: str | None = Security(_api_key)) -> bool:
-    if acceso_abierto():
-        return True
-    return bool(key) and any(secrets.compare_digest(key, k) for k in split_csv(get_settings().admin_keys))
+def es_administracion(u: usuarios.Usuario = Depends(require_key)) -> bool:
+    return u.es_admin
 
 
 router = APIRouter(dependencies=[Depends(require_key)])

@@ -20,6 +20,14 @@
     aplicarTema(valor);
     try { if (valor) localStorage.setItem("tema", valor); else localStorage.removeItem("tema"); } catch (e) { /* bloqueado */ }
   });
+  // Política de Cookies: borrar la preferencia de tema guardada y volver a seguir al sistema
+  document.addEventListener("click", function (ev) {
+    if (!ev.target.closest("[data-restablecer-tema]")) return;
+    try { localStorage.removeItem("tema"); } catch (e) { /* bloqueado */ }
+    aplicarTema(null);
+    var estado = document.querySelector("[data-restablecer-estado]");
+    if (estado) estado.textContent = "Listo: se borró tu preferencia y ahora se sigue el tema de tu sistema.";
+  });
   window.addEventListener("storage", function (ev) {   // otra pestaña cambió el tema
     if (ev.key === "tema" || ev.key === null) {
       try { aplicarTema(localStorage.getItem("tema")); } catch (e) { /* bloqueado */ }
@@ -185,6 +193,21 @@
   });
 })();
 
+// ---- casillas de consentimiento ligadas a un dato personal opcional: son obligatorias solo si ese campo se llena
+// (el servidor lo exige igual; esto solo evita enviar un formulario que va a ser rechazado)
+(function () {
+  "use strict";
+  function ajustar(form) {
+    form.querySelectorAll("fieldset[data-si-campo]").forEach(function (fs) {
+      var campo = form.elements[fs.getAttribute("data-si-campo")];
+      var lleno = !!campo && campo.value.trim() !== "";
+      fs.querySelectorAll("input[type=checkbox]").forEach(function (c) { c.required = lleno; });
+    });
+  }
+  document.addEventListener("input", function (ev) { if (ev.target.form) ajustar(ev.target.form); });
+  document.addEventListener("DOMContentLoaded", function () { document.querySelectorAll("form").forEach(ajustar); });
+})();
+
 // ---- validación de formularios: el error aparece solo después de que la persona interactúa
 (function () {
   "use strict";
@@ -260,4 +283,17 @@
   });
   // tras un envío fallido el navegador lleva el foco al primer campo inválido y el lector lo anuncia
   document.addEventListener("invalid", function (ev) { revisar(ev.target, false); }, true);
+
+  // ---- imprimir o guardar como PDF (recibo de AWS)
+  document.addEventListener("click", function (ev) {
+    if (ev.target.closest("[data-imprimir]")) window.print();
+  });
+
+  // ---- confirmación antes de acciones que no se deshacen fácil (desactivar una cuenta, revocar una clave).
+  // El botón o el formulario llevan data-confirmar="pregunta". Sin JavaScript la acción se envía sin preguntar.
+  document.addEventListener("submit", function (ev) {
+    var boton = ev.submitter;
+    var pregunta = (boton && boton.getAttribute("data-confirmar")) || ev.target.getAttribute("data-confirmar");
+    if (pregunta && !window.confirm(pregunta)) ev.preventDefault();
+  });
 })();

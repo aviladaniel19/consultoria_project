@@ -43,7 +43,7 @@ def url_no_permitida(url: str) -> str | None:
 
 HOSTS_LOCALES = {"localhost", "127.0.0.1", "::1"}
 METODOS_LECTURA = {"GET", "HEAD", "OPTIONS"}
-GET_QUE_CAMBIAN = ("/cargar/cancelar/",)     # enlaces que modifican algo aunque sean GET
+GET_QUE_CAMBIAN = ("/cargar/cancelar/", "/salir")     # enlaces que modifican algo aunque sean GET
 
 
 def peticion_no_permitida(metodo: str, ruta: str, cabeceras: Mapping[str, str]) -> str | None:
@@ -56,7 +56,7 @@ def peticion_no_permitida(metodo: str, ruta: str, cabeceras: Mapping[str, str]) 
     host = cabeceras.get("host", "")
     try:
         if acceso_abierto() and urlsplit(f"//{host}").hostname not in HOSTS_LOCALES:
-            return "El modo local solo atiende en localhost. Para otro nombre de servidor configura claves."
+            return "El modo local solo atiende en localhost. Para otro nombre de servidor usa PLATAFORMA_ACCESO=usuarios."
         escribe = metodo not in METODOS_LECTURA
         if not escribe and not ruta.startswith(GET_QUE_CAMBIAN):
             return None
@@ -107,3 +107,4 @@ class Limitador:
 
 
 intentos_clave = Limitador()
+intentos_registro = Limitador(maximo=5, ventana_s=60 * 60)    # solicitudes de cuenta por IP

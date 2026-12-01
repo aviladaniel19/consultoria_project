@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block titulo %}Mi cuenta{% endblock %}
+{% block contenido %}
+<header class="encabezado">
+  <h1>Mi cuenta</h1>
+  <p class="lead">Tus datos, tu contraseña, tus claves para usar la API desde R o Python y tus sesiones abiertas.</p>
+</header>
+{% if aviso %}<div class="aviso-info" role="status">{{ aviso }}</div>{% endif %}
+
+<section class="panel-cuenta" aria-labelledby="h-datos">
+  <h2 id="h-datos">Tus datos</h2>
+  <dl class="datos-cuenta">
+    <dt>Nombre</dt><dd>{{ u.nombre }}</dd>
+    <dt>Correo</dt><dd>{{ u.correo }}</dd>
+    <dt>Rol</dt><dd>{{ u.etiqueta_rol }}{% if "api" in u.permisos and not u.es_admin %} · con permiso de API{% endif %}</dd>
+    <dt>Vínculo</dt><dd>{{ vinculos[u.vinculo] }}{% if u.curso %} · {{ u.curso }}{% endif %}</dd>
+  </dl>
+  <p class="tenue">Para corregir tu nombre o tu correo, escribe a quien administra la plataforma.</p>
+</section>
+
+<section class="panel-cuenta" aria-labelledby="h-api">
+  <h2 id="h-api">Claves para la API</h2>
+  {% if u.usa_api %}
+  <p class="tenue">Úsala en la cabecera <span class="mono">X-API-Key</span>. Tiene los mismos permisos que tu cuenta y vence;
+    trátala como una contraseña: no la publiques en un cuaderno ni en un repositorio.</p>
+  {% if nueva_clave %}
+  <div class="clave-nueva" role="status">
+    <b>Copia tu clave ahora: no la volveremos a mostrar.</b>
+    <div class="comando"><code id="clave-nueva">{{ nueva_clave }}</code><button class="btn chico" type="button" data-copiar="clave-nueva">Copiar</button></div>
+    <span class="tenue">En R: <span class="mono">httr2::req_headers(req, `X-API-Key` = Sys.getenv("PLATAFORMA_API_KEY"))</span>, con la
+      clave guardada en tu archivo <span class="mono">.Renviron</span>.</span>
+  </div>
+  {% endif %}
+  {% if error_api %}<div class="alerta" role="alert">{{ error_api }}</div>{% endif %}
+  {% if claves %}
+  <div class="tabla-scroll" role="region" tabindex="0" aria-labelledby="h-api">
+    <table>
+      <thead><tr><th scope="col">Nombre</th><th scope="col">Clave</th><th scope="col">Vence</th><th scope="col">Último uso</th><th scope="col"></th></tr></thead>
+      <tbody>
+      {% for k in claves %}
+        <tr>
+          <td>{{ k.nombre }}</td>
+          <td class="mono">{{ k.prefijo }}…</td>
+          <td>{% if k.revocada_en %}<span class="chip error">Revocada</span>{% elif not k.vigente %}<span class="chip aviso">Vencida</span>{% else %}{{ k.vence | fecha(false) }}{% endif %}</td>
+          <td>{{ (k.ultimo_uso | hace) if k.ultimo_uso else "nunca" }}</td>
+          <td>{% if k.vigente %}<form method="post" action="/cuenta/claves-api/{{ k.id }}/revocar">
+            <button class="btn chico" type="submit" data-confirmar="La clave dejará de servir de inmediato. ¿Revocarla?">Revocar</button></form>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  <form class="formulario-linea" method="post" action="/cuenta/claves-api">
+    <label>Nombre de la clave <input class="campo" name="etiqueta" required maxlength="60" placeholder="RStudio portátil"></label>
+    <label>Días de vigencia <input class="campo" type="number" name="dias" min="1" max="{{ dias_api_max }}" value="{{ dias_api }}" required></label>
+    <button class="btn primario" type="submit">Crear clave</button>
+  </form>
+  {% else %}
+  <p class="tenue">Tu cuenta todavía no tiene permiso para usar la API. Pídeselo a tu docente o a un administrador; mientras
+    tanto puedes consultar y descargar los datos desde la web.</p>
+  {% endif %}
+</section>
+
+<section class="panel-cuenta" aria-labelledby="h-clave">
+  <h2 id="h-clave">Cambiar la contraseña</h2>
+  {% if error_clave %}<div class="alerta" role="alert">{{ error_clave }}</div>{% endif %}
+  <form class="formulario-columna" method="post" action="/cuenta/clave">
+    <label>Contraseña actual <input class="campo" type="password" name="actual" required autocomplete="current-password" maxlength="128"></label>
+    <label>Contraseña nueva <small class="tenue">(mínimo {{ clave_min }} caracteres)</small>
+      <input class="campo" type="password" name="clave" required minlength="{{ clave_min }}" maxlength="128" autocomplete="new-password"></label>
+    <label>Repite la nueva <input class="campo" type="password" name="confirmar" required minlength="{{ clave_min }}" maxlength="128" autocomplete="new-password"></label>
+    <div><button class="btn primario" type="submit">Cambiar contraseña</button></div>
+  </form>
+</section>
+
+<section class="panel-cuenta" aria-labelledby="h-sesiones">
+  <h2 id="h-sesiones">Sesiones abiertas</h2>
+  <ul class="lista-simple">
+    {% for s in sesiones %}
+    <li>{% if s.actual %}<b>Esta sesión</b>{% else %}Otra sesión{% endif %} · abierta {{ s.creada_en | fecha }} · usada {{ s.ultimo_uso | hace }}{% if s.ip %} · desde {{ s.ip }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if sesiones | length > 1 %}
+  <form method="post" action="/cuenta/sesiones/cerrar">
+    <button class="btn" type="submit">Cerrar las demás sesiones</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

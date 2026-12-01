@@ -166,6 +166,152 @@ CREATE TABLE IF NOT EXISTS meta.bitacora (
 );
 CREATE INDEX IF NOT EXISTS bitacora_tabla_idx ON meta.bitacora (tabla, creada_en DESC);
 
+-- Textos legales: una fila por versión, con una copia del texto. Es lo que se aceptó, aunque el código cambie.
+CREATE TABLE IF NOT EXISTS meta.documentos_legales (
+    documento     text NOT NULL,            -- terminos | privacidad
+    version       text NOT NULL,
+    sha256        text NOT NULL,            -- huella del texto de esa versión
+    texto         text NOT NULL,
+    registrado_en timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (documento, version)
+);
+
+-- Prueba de la autorización de los titulares (Ley 1581 de 2012; Decreto 1074 de 2015, cap. 25): quién aceptó o
+-- revocó qué versión, cuándo y desde dónde. Solo se agrega. El sujeto es una huella de la clave de acceso, nunca la
+-- clave, ni la IP, ni el navegador: lo mínimo para probar la aceptación.
+CREATE TABLE IF NOT EXISTS meta.aceptaciones (
+    id            bigserial PRIMARY KEY,
+    sujeto        text NOT NULL,            -- huella de la clave; «local» sin ingreso
+    documento     text NOT NULL,
+    version       text NOT NULL,
+    accion        text NOT NULL CHECK (accion IN ('aceptar', 'revocar')),
+    contexto      text NOT NULL,            -- ingreso, actualizacion, bitacora.nota, revocacion...
+    registrada_en timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (documento, version) REFERENCES meta.documentos_legales (documento, version)
+);
+CREATE INDEX IF NOT EXISTS aceptaciones_sujeto_idx ON meta.aceptaciones (sujeto, registrada_en DESC);
+
+CREATE OR REPLACE FUNCTION meta.proteger_prueba_legal() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'meta.aceptaciones solo admite inserciones: es la prueba de la autorización';
+END $$;
+DROP TRIGGER IF EXISTS aceptaciones_solo_insertar ON meta.aceptaciones;
+CREATE TRIGGER aceptaciones_solo_insertar BEFORE UPDATE OR DELETE ON meta.aceptaciones
+    FOR EACH ROW EXECUTE FUNCTION meta.proteger_prueba_legal();
+DROP TRIGGER IF EXISTS aceptaciones_sin_vaciar ON meta.aceptaciones;
+CREATE TRIGGER aceptaciones_sin_vaciar BEFORE TRUNCATE ON meta.aceptaciones
+    FOR EACH STATEMENT EXECUTE FUNCTION meta.proteger_prueba_legal();
+
+-- Recibo de AWS (ver almacen.py y costos_aws.py): con un emulador de S3 (LocalStack), cada solicitud que la
+-- plataforma envía queda anotada por sesión del emulador. La conciliación guarda lo que vio el emulador en su log.
+CREATE TABLE IF NOT EXISTS meta.sesiones_emulador (
+    id       text PRIMARY KEY,               -- session_id de /_localstack/info; cambia en cada arranque
+    inicio   timestamptz NOT NULL,
+    visto_en timestamptz NOT NULL DEFAULT now(),
+    version  text,
+    endpoint text,
+    bucket   text
+);
+
+CREATE TABLE IF NOT EXISTS meta.uso_s3 (
+    id           bigserial PRIMARY KEY,
+    momento      timestamptz NOT NULL DEFAULT now(),
+    sesion       text NOT NULL REFERENCES meta.sesiones_emulador (id) ON DELETE CASCADE,
+    operacion    text NOT NULL,              -- PutObject, GetObject, HeadObject, ListObjectsV2...
+    bucket       text,
+    clave        text,
+    fuente       text,
+    bytes_subida bigint,
+    bytes_bajada bigint,
+    estado       integer,                    -- código HTTP de la respuesta
+    cuenta_id    bigint,                     -- quién la originó; sin cuenta: tarea del sistema o modo local
+    origen       text NOT NULL               -- web, api, tarea, cli, recibo, sistema
+);
+CREATE INDEX IF NOT EXISTS uso_s3_sesion_idx ON meta.uso_s3 (sesion, momento);
+
+CREATE TABLE IF NOT EXISTS meta.conciliacion_s3 (
+    sesion    text NOT NULL REFERENCES meta.sesiones_emulador (id) ON DELETE CASCADE,
+    operacion text NOT NULL,
+    servicio  text NOT NULL DEFAULT 's3',
+    n         integer NOT NULL,              -- solicitudes que registró el log del emulador en la sesión
+    errores   integer NOT NULL DEFAULT 0,
+    leido_en  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (sesion, servicio, operacion)
+);
+
+-- Cuentas, sesiones y claves personales de la API (ver usuarios.py). Esquema aparte de meta y sin permisos para
+-- PUBLIC: ni los usuarios de crear-lector ni el servidor MCP lo leen. Contraseñas con scrypt; códigos de sesión, de
+-- enlaces y claves de API solo como huella SHA-256.
+CREATE SCHEMA IF NOT EXISTS acceso;
+REVOKE ALL ON SCHEMA acceso FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS acceso.usuarios (
+    id                 bigserial PRIMARY KEY,
+    correo             text NOT NULL,
+    nombre             text NOT NULL,
+    vinculo            text NOT NULL CHECK (vinculo IN ('estudiante', 'docente', 'otro')),
+    curso              text,
+    rol                text NOT NULL DEFAULT 'usuario' CHECK (rol IN ('usuario', 'admin', 'superadmin')),
+    permisos           text[] NOT NULL DEFAULT '{}',          -- docente, api
+    estado             text NOT NULL DEFAULT 'pendiente'
+                       CHECK (estado IN ('pendiente', 'activa', 'desactivada', 'rechazada')),
+    clave_huella       text NOT NULL,
+    intentos           integer NOT NULL DEFAULT 0,
+    bloqueada_hasta    timestamptz,
+    creada_en          timestamptz NOT NULL DEFAULT now(),
+    aprobada_en        timestamptz,
+    aprobada_por       bigint REFERENCES acceso.usuarios (id) ON DELETE SET NULL,
+    estado_cambiado_en timestamptz NOT NULL DEFAULT now(),
+    ultimo_ingreso     timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS usuarios_correo_uq ON acceso.usuarios (lower(correo));
+
+CREATE TABLE IF NOT EXISTS acceso.sesiones (
+    huella     bytea PRIMARY KEY,
+    usuario_id bigint NOT NULL REFERENCES acceso.usuarios (id) ON DELETE CASCADE,
+    creada_en  timestamptz NOT NULL DEFAULT now(),
+    ultimo_uso timestamptz NOT NULL DEFAULT now(),
+    vence      timestamptz NOT NULL,
+    ip         text
+);
+CREATE INDEX IF NOT EXISTS sesiones_usuario_idx ON acceso.sesiones (usuario_id);
+
+CREATE TABLE IF NOT EXISTS acceso.enlaces (
+    huella     bytea PRIMARY KEY,
+    usuario_id bigint NOT NULL REFERENCES acceso.usuarios (id) ON DELETE CASCADE,
+    tipo       text NOT NULL CHECK (tipo IN ('restablecer')),
+    creado_en  timestamptz NOT NULL DEFAULT now(),
+    vence      timestamptz NOT NULL,
+    usado_en   timestamptz,
+    creado_por bigint REFERENCES acceso.usuarios (id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS acceso.claves_api (
+    id          bigserial PRIMARY KEY,
+    usuario_id  bigint NOT NULL REFERENCES acceso.usuarios (id) ON DELETE CASCADE,
+    nombre      text NOT NULL,
+    prefijo     text NOT NULL,
+    huella      bytea NOT NULL UNIQUE,
+    creada_en   timestamptz NOT NULL DEFAULT now(),
+    vence       timestamptz NOT NULL,
+    ultimo_uso  timestamptz,
+    revocada_en timestamptz
+);
+CREATE INDEX IF NOT EXISTS claves_api_usuario_idx ON acceso.claves_api (usuario_id);
+
+-- Quién hizo qué con las cuentas. Sin secretos; los ids quedan aunque la cuenta se borre.
+CREATE TABLE IF NOT EXISTS acceso.auditoria (
+    id          bigserial PRIMARY KEY,
+    cuando      timestamptz NOT NULL DEFAULT now(),
+    actor_id    bigint,
+    accion      text NOT NULL,
+    objetivo_id bigint,
+    detalle     text,
+    ip          text
+);
+CREATE INDEX IF NOT EXISTS auditoria_cuando_idx ON acceso.auditoria (cuando DESC);
+
 -- Conversiones tolerantes para la publicación automática: un valor que no cumple el
 -- formato queda NULL en vez de abortar la construcción de toda la tabla.
 CREATE OR REPLACE FUNCTION meta.a_numero(v text) RETURNS numeric

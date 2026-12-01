@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block titulo %}Auditoría de cuentas{% endblock %}
+{% block contenido %}
+<header class="encabezado">
+  <p class="miga"><a href="/usuarios">Cuentas</a> / Auditoría</p>
+  <h1>Auditoría de cuentas</h1>
+  <p class="lead">Ingresos, intentos fallidos, solicitudes, aprobaciones, cambios de rol y de permisos, enlaces y claves de API.
+    Las 300 más recientes. No guarda contraseñas, códigos ni claves.</p>
+</header>
+{% if eventos %}
+<div class="tabla-scroll" role="region" tabindex="0" aria-label="Eventos">
+  <table>
+    <thead><tr><th scope="col">Cuándo</th><th scope="col">Quién</th><th scope="col">Qué</th><th scope="col">Sobre quién</th><th scope="col">Detalle</th><th scope="col">IP</th></tr></thead>
+    <tbody>
+    {% for e in eventos %}
+      <tr>
+        <td>{{ e.cuando | fecha }}</td>
+        <td>{{ e.actor or "—" }}</td>
+        <td class="mono">{{ e.accion }}</td>
+        <td>{{ e.objetivo or "—" }}{% if e.objetivo_correo %}<div class="tenue">{{ e.objetivo_correo }}</div>{% endif %}</td>
+        <td>{{ e.detalle or "" }}</td>
+        <td class="mono">{{ e.ip or "" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="vacio-grande"><b>Todavía no hay eventos.</b></div>
+{% endif %}
+{% endblock %}

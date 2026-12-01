@@ -11,6 +11,7 @@ import httpx
 import pytest
 import respx
 import yaml
+from cuentas import CLAVE, crear_cuenta
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, make_url, text
 from typer.testing import CliRunner
@@ -27,6 +28,8 @@ from plataforma.storage.db import bootstrap, get_engine
 URL_DB = os.environ.get("PLATAFORMA_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL_DB, reason="define PLATAFORMA_TEST_DATABASE_URL")
 API = "https://api.ejemplo.com/procesos"
+# las dos casillas independientes que exigen el ingreso y los formularios con datos personales
+CASILLAS = {"acepto_terminos": "1", "acepto_datos": "1"}
 
 SPEC = SourceSpec.model_validate({
     "name": "procesos_demo",
@@ -64,7 +67,7 @@ def api_abierta(monkeypatch):
 def engine():
     eng = create_engine(URL_DB)
     with eng.begin() as c:
-        c.execute(text("DROP SCHEMA IF EXISTS origen, estandarizado, analitico, meta CASCADE"))
+        c.execute(text("DROP SCHEMA IF EXISTS origen, estandarizado, analitico, meta, acceso CASCADE"))
     bootstrap(eng)
     yield eng
     eng.dispose()
@@ -138,22 +141,24 @@ def test_clave_api_lector_y_mcp(engine, monkeypatch):
     """Usa los datos que dejó test_ciclo_completo (procesos_demo y analitico.demo)."""
     settings = get_settings()
 
-    # API con claves: /health sigue público, el resto exige X-API-Key
+    # API con cuentas: /health sigue público, el resto exige la clave personal de una cuenta en X-API-Key
     def override():
         with engine.connect() as conn:
             yield conn
     app.dependency_overrides[db] = override
-    monkeypatch.setattr(settings, "api_keys", "k-docentes")
+    monkeypatch.setattr(settings, "database_url", URL_DB)
+    monkeypatch.setattr(settings, "acceso", "usuarios")
+    get_engine.cache_clear()
+    docente = crear_cuenta(engine, "docente.integracion@prueba.example", "usuario", ("docente",), "docente")
     cli = TestClient(app)
     assert cli.get("/health").status_code == 200
     assert cli.get("/sources").status_code == 401
-    assert cli.get("/sources", headers={"X-API-Key": "mala"}).status_code == 401
-    assert cli.get("/sources", headers={"X-API-Key": "k-docentes"}).status_code == 200
+    assert cli.get("/sources", headers={"X-API-Key": "pd_00000000_" + "x" * 30}).status_code == 401
+    assert cli.get("/sources", headers=docente.cabeceras).status_code == 200
     app.dependency_overrides.clear()
+    monkeypatch.setattr(settings, "acceso", "abierto_local")
 
     # usuario de solo lectura: ve analitico y meta, no puede escribir ni ver la capa de origen
-    monkeypatch.setattr(settings, "database_url", URL_DB)
-    get_engine.cache_clear()
     r = CliRunner().invoke(cli_app, ["crear-lector", "lector_prueba", "--clave", "clave:con%raros'"])
     assert r.exit_code == 0, r.output
     url_lector = make_url(URL_DB).set(username="lector_prueba", password="clave:con%raros'")
@@ -239,25 +244,27 @@ def test_frontend_y_filtros(engine, monkeypatch):
     assert cli.get("/datasets/analitico/demo", params={"filtro": "y:eq:1"}).status_code == 400
     assert cli.get("/datasets/analitico/demo/csv").text.splitlines()[0] == "﻿x"
 
-    # con claves configuradas, el frontend pide ingresar una vez y recuerda la sesión
-    monkeypatch.setattr(get_settings(), "api_keys", "k-front")
+    # con cuentas, el frontend pide ingresar una vez y recuerda la sesión
+    monkeypatch.setattr(get_settings(), "acceso", "usuarios")
+    front = crear_cuenta(engine, "front@prueba.example", "usuario", ("api",))
     anonimo = TestClient(app)
     r = anonimo.get("/explorar", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/ingresar?siguiente=%2Fexplorar"
     assert anonimo.get("/buscar", params={"q": "x"}, headers=hx).headers["HX-Redirect"].startswith("/ingresar")
-    r = anonimo.post("/ingresar", data={"clave": "mala", "siguiente": "/explorar"}, follow_redirects=False)
-    assert "error=1" in r.headers["location"]
-    r = anonimo.post("/ingresar", data={"clave": "k-front", "siguiente": "https://otro.com"}, follow_redirects=False)
+    datos = {"correo": "front@prueba.example", "clave": "mala", "siguiente": "/explorar"}
+    assert "error=1" in anonimo.post("/ingresar", data=datos, follow_redirects=False).headers["location"]
+    r = anonimo.post("/ingresar", data=datos | {"clave": CLAVE, "siguiente": "https://otro.com"}, follow_redirects=False)
     assert r.headers["location"] == "/" and "httponly" in r.headers["set-cookie"].lower()
     assert anonimo.get("/explorar").status_code == 200
     assert anonimo.get("/static/css/app.css").status_code == 200
 
-    # tras 10 claves incorrectas desde la misma IP, ni la correcta entra por un rato
+    # tras 10 intentos fallidos desde la misma IP, ni la contraseña correcta entra por un rato
     for _ in range(10):
-        anonimo.post("/ingresar", data={"clave": "mala"}, follow_redirects=False)
-    r = anonimo.post("/ingresar", data={"clave": "k-front"}, follow_redirects=False)
+        anonimo.post("/ingresar", data={"correo": "otra@prueba.example", "clave": "mala"}, follow_redirects=False)
+    r = anonimo.post("/ingresar", data=datos | {"clave": CLAVE}, follow_redirects=False)
     assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
-    assert cli.get("/sources", headers={"X-API-Key": "k-front"}).status_code == 429
+    assert cli.get("/sources", headers=front.cabeceras).status_code == 429
+    monkeypatch.setattr(get_settings(), "acceso", "abierto_local")
     app.dependency_overrides.clear()
     with engine.begin() as c:
         c.execute(text("DELETE FROM analitico.demo WHERE x IS NULL OR x = 30"))
@@ -319,7 +326,7 @@ def test_carga_desde_la_web(engine, tmp_path, monkeypatch):
         "llave": "", "obligatorias": ["Especie"], "vista": ["Especie", "Largo del pétalo (cm)"],
         "col": columnas, "desc": ["", "", "Largo del pétalo, medido en centímetros", "", "Especie de la flor (Iris)"],
         "entidad": "Universidad Santo Tomás", "correo": "datos@usta.edu.co", "categoria": "Educación",
-        "frecuencia": "Anual", "cobertura": "Nacional", "licencia": "CC BY-SA 4.0"})
+        "frecuencia": "Anual", "cobertura": "Nacional", "licencia": "CC BY-SA 4.0"} | CASILLAS)
     assert r.headers["location"] == "/cargar/progreso/flores"
     t = tareas.resumen(tareas.esperar("flores"))
     assert (t["estado"], t["cargados"], t["publicada"], t["filas_publicadas"]) == (
@@ -382,7 +389,7 @@ def test_carga_desde_la_web(engine, tmp_path, monkeypatch):
     bitacora = cli.get("/datos/estandarizado/flores/bitacora", headers=hx).text
     assert "Cargue de 150 registros" in bitacora and "Calidad MinTIC" in bitacora and "Agregar una nota" in bitacora
     r = cli.post("/datos/estandarizado/flores/bitacora", headers=hx,
-                 data={"categoria": "limpieza", "autor": "Daniel", "texto": "Se excluyen las flores sin especie."})
+                 data={"categoria": "limpieza", "autor": "Daniel", "texto": "Se excluyen las flores sin especie."} | CASILLAS)
     assert "Se excluyen las flores sin especie." in r.text and "Decisión de limpieza" in r.text
     assert "Elige un tipo" in cli.post("/datos/estandarizado/flores/bitacora", headers=hx,
                                        data={"categoria": "otra", "autor": "D", "texto": "x"}).text
@@ -391,7 +398,7 @@ def test_carga_desde_la_web(engine, tmp_path, monkeypatch):
                                       " FROM meta.bitacora WHERE tabla = 'estandarizado.flores'")).one()
     assert 'name="texto"' in cli.get(f"/bitacora/nota/{manual}", headers=hx).text
     r = cli.post(f"/bitacora/nota/{manual}", headers=hx,
-                 data={"categoria": "tratamiento", "autor": "Daniel", "texto": "Texto corregido."})
+                 data={"categoria": "tratamiento", "autor": "Daniel", "texto": "Texto corregido."} | CASILLAS)
     assert "Texto corregido." in r.text and "editada el" in r.text and "Tratamiento aplicado" in r.text
     assert cli.post(f"/bitacora/nota/{auto}", data={"categoria": "datos", "autor": "x", "texto": "y"}).status_code == 404
 
@@ -415,12 +422,10 @@ def test_carga_desde_la_web(engine, tmp_path, monkeypatch):
     assert (tmp_path / "landing" / "flores.csv").read_bytes() == original
     assert not list((tmp_path / "landing").glob(".subida-*"))                         # sin temporales
 
-    # con claves, solo la de administración puede cargar
-    monkeypatch.setattr(settings, "api_keys", "k-lector")
-    monkeypatch.setattr(settings, "admin_keys", "k-admin")
-    lector, jefe = TestClient(app), TestClient(app)
-    lector.post("/ingresar", data={"clave": "k-lector"})
-    jefe.post("/ingresar", data={"clave": "k-admin"})
+    # con cuentas, solo administración puede cargar
+    monkeypatch.setattr(settings, "acceso", "usuarios")
+    lector = TestClient(app, cookies=crear_cuenta(engine, "lectora.flores@prueba.example").cookies)
+    jefe = TestClient(app, cookies=crear_cuenta(engine, "jefe.flores@prueba.example", "admin").cookies)
     assert lector.get("/cargar").status_code == 403 and 'href="/cargar"' not in lector.get("/").text
     assert jefe.get("/cargar").status_code == 200 and 'href="/cargar"' in jefe.get("/").text
     assert lector.post("/fuentes/flores/eliminar").status_code == 403
@@ -588,11 +593,9 @@ def test_edicion_de_un_dataset(engine, tmp_path, monkeypatch):
     assert "carga el dataset de nuevo eligiendo una llave" in cli.get("/fuentes/visitas/editar").text
 
     # ------------------------------------------------------------------ permisos
-    monkeypatch.setattr(settings, "api_keys", "k-lector")
-    monkeypatch.setattr(settings, "admin_keys", "k-admin")
-    lector, jefe = TestClient(app), TestClient(app)
-    lector.post("/ingresar", data={"clave": "k-lector"})
-    jefe.post("/ingresar", data={"clave": "k-admin"})
+    monkeypatch.setattr(settings, "acceso", "usuarios")
+    lector = TestClient(app, cookies=crear_cuenta(engine, "lectora.personas@prueba.example").cookies)
+    jefe = TestClient(app, cookies=crear_cuenta(engine, "jefe.personas@prueba.example", "admin").cookies)
     assert lector.get("/fuentes/personas/editar").status_code == 403
     assert lector.get("/fuentes/personas/filas").status_code == 403
     assert lector.post("/fuentes/personas/columnas", data={"col": cols}).status_code == 403

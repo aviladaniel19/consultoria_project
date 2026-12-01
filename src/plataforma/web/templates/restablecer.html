@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block titulo %}Nueva contraseña{% endblock %}
+{% block contenido %}
+<div class="caja-centro ancha">
+  <h1>Nueva contraseña</h1>
+  {% if valido %}
+  <p class="tenue">Hola, {{ nombre }}. Escribe la contraseña nueva. El enlace sirve una sola vez y, al usarlo, se cierran tus
+    sesiones abiertas.</p>
+  {% if error %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="/restablecer/{{ token }}">
+    <label>Contraseña nueva <small class="tenue">(mínimo {{ clave_min }} caracteres)</small>
+      <input class="campo-grande" type="password" name="clave" required minlength="{{ clave_min }}" maxlength="128" autocomplete="new-password" autofocus>
+    </label>
+    <label>Repite la contraseña
+      <input class="campo-grande" type="password" name="confirmar" required minlength="{{ clave_min }}" maxlength="128" autocomplete="new-password">
+    </label>
+    <button class="btn primario" type="submit">Guardar la contraseña</button>
+  </form>
+  {% else %}
+  <div class="alerta" role="alert">Este enlace ya se usó, venció o no es válido. Pide uno nuevo a tu docente o a un administrador.</div>
+  <a class="btn" href="/ingresar">Ir a ingresar</a>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_legal.html" import casillas_consentimiento %}
+{% block titulo %}Solicitar una cuenta{% endblock %}
+{% block contenido %}
+<div class="caja-centro ancha">
+  <h1>Solicitar una cuenta</h1>
+  {% if enviada %}
+  <div class="aviso-info" role="status">Recibimos tu solicitud. Un administrador, o tu docente si eres estudiante, la revisará.
+    Cuando la aprueben podrás ingresar con tu correo y la contraseña que elegiste.</div>
+  <a class="btn primario" href="/ingresar">Ir a ingresar</a>
+  {% else %}
+  <p class="tenue">Con tu cuenta puedes consultar, filtrar y descargar los datasets. Queda pendiente hasta que la aprueben.
+    {% if dominios %}Usa tu correo institucional ({% for d in dominios %}@{{ d }}{% if not loop.last %}, {% endif %}{% endfor %}).{% endif %}</p>
+  {% if error %}<div class="alerta" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="/registro">
+    <label>Nombre completo
+      <input class="campo-grande" name="nombre" required maxlength="120" autocomplete="name" value="{{ valores.nombre or '' }}">
+    </label>
+    <label>Correo
+      <input class="campo-grande" type="email" name="correo" required maxlength="254" autocomplete="email" value="{{ valores.correo or '' }}">
+    </label>
+    <label>Vínculo con la universidad
+      <select class="campo-grande" name="vinculo" required>
+        <option value="" disabled {% if not valores.vinculo %}selected{% endif %}>Elige una opción</option>
+        {% for clave, etiqueta in vinculos.items() %}<option value="{{ clave }}" {% if valores.vinculo == clave %}selected{% endif %}>{{ etiqueta }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Curso o grupo <small class="tenue">(opcional; ayuda a tu docente a encontrarte, por ejemplo «Consultoría 2026-II»)</small>
+      <input class="campo-grande" name="curso" maxlength="80" value="{{ valores.curso or '' }}">
+    </label>
+    <label>Contraseña <small class="tenue">(mínimo {{ clave_min }} caracteres; una frase de varias palabras sirve)</small>
+      <input class="campo-grande" type="password" name="clave" required minlength="{{ clave_min }}" maxlength="128" autocomplete="new-password">
+    </label>
+    <label>Repite la contraseña
+      <input class="campo-grande" type="password" name="confirmar" required minlength="{{ clave_min }}" maxlength="128" autocomplete="new-password">
+    </label>
+    {{ casillas_consentimiento("crear y administrar tu cuenta, aprobarla, mantener tu sesión y dejar constancia de lo que aceptas y de los cambios en tu cuenta") }}
+    <button class="btn primario" type="submit">Enviar solicitud</button>
+  </form>
+  <p class="tenue">¿Ya tienes cuenta? <a href="/ingresar">Ingresa</a>.</p>
+  {% endif %}
+</div>
+{% endblock %}

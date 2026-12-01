@@ -1,18 +1,26 @@
 {% extends "base.html" %}
 {% block titulo %}Ingresar{% endblock %}
 {% block contenido %}
-<div class="caja-centro">
+<div class="caja-centro ancha">
   <h1>Ingresar</h1>
-  <p class="tenue">Escribe la clave de acceso que te entregó el administrador de la plataforma.</p>
-  {% if sin_configurar %}<div class="alerta" role="alert">El servicio está cerrado porque no tiene claves configuradas.
-    Quien lo administra debe definir <span class="mono">PLATAFORMA_ADMIN_KEYS</span>.</div>{% endif %}
-  {% if error %}<div class="alerta" role="alert">La clave no es válida. Revisa que esté completa, sin espacios.</div>{% endif %}
+  <p class="tenue">Ingresa con el correo y la contraseña de tu cuenta.</p>
+  {% if revocada %}<div class="aviso-info" role="status">Registramos la revocación de tu autorización y cerramos tu sesión.
+    Para volver a usar la plataforma tendrás que aceptar de nuevo los textos.</div>{% endif %}
+  {% if restablecida %}<div class="aviso-info" role="status">Tu contraseña quedó guardada. Ya puedes ingresar con ella.</div>{% endif %}
+  {% if sin_configurar %}<div class="alerta" role="alert">La plataforma todavía no tiene un superadministrador, así que nadie puede
+    aprobar cuentas. Quien la instala debe ejecutar <span class="mono">plataforma crear-superadmin</span>.</div>{% endif %}
+  {% if error %}<div class="alerta" role="alert">El correo o la contraseña no son correctos, o la cuenta todavía no está aprobada.
+    Si olvidaste la contraseña, pídele a tu docente o a un administrador un enlace para crear una nueva.</div>{% endif %}
   <form method="post" action="/ingresar">
     <input type="hidden" name="siguiente" value="{{ siguiente }}">
-    <label>Clave de acceso
-      <input class="campo-grande" type="password" name="clave" required autocomplete="current-password" autofocus>
+    <label>Correo
+      <input class="campo-grande" type="email" name="correo" required autocomplete="username" autofocus maxlength="254">
+    </label>
+    <label>Contraseña
+      <input class="campo-grande" type="password" name="clave" required autocomplete="current-password" maxlength="128">
     </label>
     <button class="btn primario" type="submit">Ingresar</button>
   </form>
+  <p class="tenue">¿No tienes cuenta? <a href="/registro">Solicita una</a>: un administrador o tu docente la aprueba.</p>
 </div>
 {% endblock %}
